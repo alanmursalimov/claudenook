@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Where little Claude lives on the current screen.
 public enum ScreenContext: String, Equatable, Sendable {
