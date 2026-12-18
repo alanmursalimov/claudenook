@@ -12,6 +12,10 @@ let args = CommandLine.arguments
 let point = CGPoint(x: Double(args[1])!, y: Double(args[2])!)
 CGWarpMouseCursorPosition(point)
 CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+if args.count > 3 && args[3] == "click" {
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+}
 SWIFT
 swiftc -O /tmp/mouse.swift -o /tmp/mouse
 
@@ -22,11 +26,15 @@ MID=$((WIDTH / 2))
 open dist/ClaudeNook.app
 sleep 6
 screencapture -x dist/screens/1-desktop.png
-sleep 2
-screencapture -x dist/screens/2-desktop-later.png
 
+# Hover: the notch only peeks.
 /tmp/mouse "$MID" 4
-sleep 2
+sleep 1.5
+screencapture -x dist/screens/2-peek.png
+
+# Click: it opens; little Claude runs over to watch the chat.
+/tmp/mouse "$MID" 12 click
+sleep 4
 screencapture -x dist/screens/3-chat-open.png
 
 defaults write app.claudenook.ClaudeNook nookMode box
@@ -36,21 +44,25 @@ sleep 1
 open dist/ClaudeNook.app
 sleep 4
 /tmp/mouse "$MID" 4
+sleep 1
+/tmp/mouse "$MID" 12 click
 sleep 3
 screencapture -x dist/screens/4-box-open.png
 
-# A normal window so he walks on the menu bar edge.
+# A small window at the top left: he walks on it and takes the hoverboard elsewhere.
 /tmp/mouse 50 600
-open -a TextEdit
+osascript -e 'tell application "TextEdit" to activate' \
+          -e 'tell application "TextEdit" to make new document' \
+          -e 'tell application "TextEdit" to set bounds of front window to {60, 25, 560, 420}' 2>/dev/null
 sleep 4
-screencapture -x dist/screens/5-windowed.png
-sleep 1.5
-screencapture -x dist/screens/6-windowed-later.png
+screencapture -x dist/screens/5-small-window.png
+sleep 3
+screencapture -x dist/screens/6-small-window-later.png
 
-# Fake a Claude Code session through the hook endpoint.
+# Fake a Claude Code session through the hook endpoint: he should go to the right of the notch.
 curl -s -m 2 -X POST --data '{"hook_event_name":"UserPromptSubmit","session_id":"ci","cwd":"/tmp/demo"}' http://127.0.0.1:47823/hook
 curl -s -m 2 -X POST --data '{"hook_event_name":"PreToolUse","session_id":"ci","cwd":"/tmp/demo","tool_name":"Bash"}' http://127.0.0.1:47823/hook
-sleep 2
+sleep 6
 screencapture -x dist/screens/7-working.png
 curl -s -m 2 -X POST --data '{"hook_event_name":"Notification","session_id":"ci","cwd":"/tmp/demo","message":"Claude needs your permission to use Bash"}' http://127.0.0.1:47823/hook
 sleep 2

@@ -112,7 +112,7 @@ final class AppModel: ObservableObject {
 
     /// claude.ai in the notch started or stopped answering.
     func setWebChatBusy(_ busy: Bool) {
-        tracker.setBusy(.notchChat, busy, detail: "Claude", at: Date())
+        tracker.setBusy(.webChat, busy, detail: "Claude", at: Date())
         refresh()
     }
 
@@ -162,6 +162,10 @@ final class AppModel: ObservableObject {
 
         mascot.activityProvider = { [weak self] in self?.activity ?? .idle }
         mascot.obstacleProvider = { [weak self] in self?.notchObstacle() }
+        mascot.attentionProvider = { [weak self] in
+            guard let self, let notch = self.notch, notch.state.isOpen, self.mode == .claude else { return .none }
+            return .chat(typing: self.isTyping)
+        }
 
         applySettings()
         hooksInstalled = HookInstaller.isInstalled()
@@ -260,20 +264,29 @@ final class AppModel: ObservableObject {
     }
 
     /// The part of the top edge the notch panel covers right now (screen x, from the left edge).
+    /// Matches the shapes NotchRootView draws.
     private func notchObstacle() -> ClosedRange<Double>? {
         guard let notch else { return nil }
         let geometry = notch.state.geometry
         let rect = geometry.notchRect
-        let center = Double(rect.midX - geometry.screenFrame.minX)
+        let originX = Double(geometry.screenFrame.minX)
+        let center = Double(rect.midX) - originX
         let halfWidth: Double
         if notch.state.isOpen {
             halfWidth = Double(notch.openSize.width) / 2
-        } else if collapsed != .none {
-            halfWidth = Double(rect.width) / 2 + Double(NotchSizes.wing + NotchSizes.ear)
-        } else if geometry.hasNotch {
-            halfWidth = Double(rect.width) / 2
+        } else if notch.state.peeking {
+            halfWidth = Double(NotchSizes.peek(notch: rect.size).width) / 2
         } else {
-            return nil
+            switch collapsed {
+            case .activity:
+                // One wing, on the left; the right side stays at the notch.
+                return (Double(rect.minX - NotchSizes.wing - NotchSizes.ear) - originX)...(Double(rect.maxX + NotchSizes.collapsedEar) - originX)
+            case .hud, .charging:
+                halfWidth = Double(rect.width) / 2 + Double(NotchSizes.wing + NotchSizes.ear)
+            case .none:
+                guard geometry.hasNotch else { return nil }
+                halfWidth = Double(rect.width) / 2
+            }
         }
         return (center - halfWidth)...(center + halfWidth)
     }

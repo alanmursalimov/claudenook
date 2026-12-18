@@ -23,6 +23,11 @@ final class NotchPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Lets the first click on the (never active) panel go straight to the SwiftUI content.
+final class NotchHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class NotchViewState: ObservableObject {
     @Published var isOpen = false
     @Published var geometry: NotchGeometry
@@ -31,6 +36,12 @@ final class NotchViewState: ObservableObject {
     @Published var inputFocused = false
     /// Bumped to move keyboard focus into the chat field.
     @Published var focusRequest = 0
+    /// Hovering the closed notch: it grows a little and shows a one-line preview.
+    @Published var peeking = false
+    /// The panel was opened by a file drag (stays a while, no shadow so dragging stays smooth).
+    @Published var openedByDrag = false
+    /// Clicking the peek opens the panel.
+    var onPeekClick: (() -> Void)?
 
     init(geometry: NotchGeometry) {
         self.geometry = geometry
@@ -38,17 +49,41 @@ final class NotchViewState: ObservableObject {
 }
 
 enum NotchSizes {
-    static let window = CGSize(width: 720, height: 380)
+    /// The transparent panel; big enough for every open size.
+    static let window = CGSize(width: 720, height: 520)
     static let chat = CGSize(width: 480, height: 330)
+    /// claude.ai in the notch needs more room than the CLI chat.
+    static let webChat = CGSize(width: 540, height: 500)
     static let box = CGSize(width: 640, height: 262)
     static let boxSessionsExtra: CGFloat = 34
     /// How far the live activity sticks out on each side of the notch.
     static let wing: CGFloat = 84
     /// The concave "ears" where the panel meets the top of the screen.
     static let ear: CGFloat = 10
+    /// Smaller ears of the closed notch.
+    static let collapsedEar: CGFloat = ear * 0.6
+    /// How far the hover peek grows on each side of the notch, and below it.
+    static let peekSide: CGFloat = 90
+    static let peekBelow: CGFloat = 24
+
+    /// Size of the open panel; shared by the controller and the view so they never disagree.
+    static func open(mode: NookMode, chatKind: ChatKind, hasSessions: Bool) -> CGSize {
+        switch mode {
+        case .claude:
+            return chatKind == .web ? webChat : chat
+        case .box:
+            var size = box
+            if hasSessions { size.height += boxSessionsExtra }
+            return size
+        }
+    }
+
+    static func peek(notch: CGSize) -> CGSize {
+        CGSize(width: notch.width + peekSide * 2, height: notch.height + peekBelow)
+    }
 }
 
-/// Opens the notch on hover, closes it when the mouse leaves, and catches file drags.
+/// Peeks on hover, opens on click (right away for a file drag), closes when the mouse leaves.
 final class NotchController {
     let panel = NotchPanel()
     let state: NotchViewState
@@ -56,26 +91,44 @@ final class NotchController {
     private var mouseTimer: Timer?
     private var hoverStart: Date?
     private var lastInside = Date()
+    private var lastDrag = Date.distantPast
     private var wasPressed = false
     private var dragCountAtPress = 0
+    /// Made once: creating a new drag pasteboard 30 times a second made dragging lag.
+    private let dragPasteboard = NSPasteboard(name: .drag)
     private var clickMonitor: Any?
+
+    /// How long the hover has to rest on the notch before it peeks.
+    private let hoverDelay: TimeInterval = 0.12
+    /// How long the peek stays after the mouse leaves it.
+    private let peekLinger: TimeInterval = 1.2
+    /// How long the open notch stays after the mouse leaves it.
+    private let leaveDelay: TimeInterval = 0.8
+    /// Same, after a file drag (time to come back with the file).
+    private let dragLeaveDelay: TimeInterval = 2.0
 
     init(model: AppModel) {
         self.model = model
         state = NotchViewState(geometry: NotchGeometry.detect())
-        let host = NSHostingView(rootView: NotchRootView(model: model, chat: model.chat, state: state))
+        let host = NotchHostingView(rootView: NotchRootView(model: model, chat: model.chat, state: state))
         host.sizingOptions = []
         panel.contentView = host
         relayout(state.geometry)
         panel.orderFrontRegardless()
+        state.onPeekClick = { [weak self] in self?.open() }
 
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.pollMouse() }
         RunLoop.main.add(timer, forMode: .common)
         mouseTimer = timer
 
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self, self.state.isOpen else { return }
-            if !self.openRect().contains(NSEvent.mouseLocation) { self.close() }
+            guard let self else { return }
+            let point = NSEvent.mouseLocation
+            if self.state.isOpen {
+                if !self.openRect().contains(point) { self.close() }
+            } else if self.state.peeking, !self.peekRect().contains(point) {
+                self.endPeek()
+            }
         }
     }
 
@@ -90,35 +143,54 @@ final class NotchController {
 
     /// Size of the open panel for the current mode.
     var openSize: CGSize {
-        switch model.mode {
-        case .claude:
-            return NotchSizes.chat
-        case .box:
-            var size = NotchSizes.box
-            if !model.sessions.isEmpty { size.height += NotchSizes.boxSessionsExtra }
-            return size
-        }
+        NotchSizes.open(mode: model.mode, chatKind: model.chatKind, hasSessions: !model.sessions.isEmpty)
     }
 
-    func openRect() -> NSRect {
-        let size = openSize
+    func openRect() -> NSRect { topRect(openSize) }
+
+    func peekRect() -> NSRect { topRect(NotchSizes.peek(notch: state.geometry.notchRect.size)) }
+
+    /// A rect of this size hanging from the top of the screen, centred on the notch.
+    private func topRect(_ size: CGSize) -> NSRect {
         let notch = state.geometry.notchRect
         let top = state.geometry.screenFrame.maxY
         return NSRect(x: notch.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height)
     }
 
+    /// Hovering here starts a peek: the notch plus whatever the closed notch shows.
     private func hotRect() -> NSRect {
         let notch = state.geometry.notchRect
         var rect = NSRect(x: notch.minX - 10, y: notch.minY - 6, width: notch.width + 20, height: notch.height + 8)
-        if model.collapsed != .none {
+        switch model.collapsed {
+        case .none:
+            break
+        case .activity:
+            // The live activity only has a left wing; little Claude stands on the right.
+            rect.origin.x -= NotchSizes.wing
+            rect.size.width += NotchSizes.wing
+        case .hud, .charging:
             rect = rect.insetBy(dx: -NotchSizes.wing, dy: 0)
         }
         return rect
     }
 
-    func open(mode: NookMode? = nil, focusInput: Bool = false) {
+    /// While a file is dragged the zone is much bigger, so the notch opens before the cursor
+    /// reaches the top edge (touching it during a drag opens Mission Control).
+    private func dragHotRect() -> NSRect {
+        let notch = state.geometry.notchRect
+        let top = state.geometry.screenFrame.maxY
+        return NSRect(x: notch.minX - 150, y: top - 120, width: notch.width + 300, height: 120 + 2)
+    }
+
+    func open(mode: NookMode? = nil, focusInput: Bool = false, byDrag: Bool = false) {
         if let mode { model.mode = mode }
         lastInside = Date()
+        hoverStart = nil
+        if state.peeking { state.peeking = false }
+        if byDrag {
+            lastDrag = Date()
+            if !state.openedByDrag { state.openedByDrag = true }
+        }
         if !state.isOpen {
             state.isOpen = true
             panel.ignoresMouseEvents = false
@@ -130,10 +202,12 @@ final class NotchController {
     }
 
     func close() {
+        if state.peeking { endPeek() }
         guard state.isOpen else { return }
         state.isOpen = false
         state.dragActive = false
         state.inputFocused = false
+        if state.openedByDrag { state.openedByDrag = false }
         panel.ignoresMouseEvents = true
         panel.makeFirstResponder(nil)
         if panel.isKeyWindow {
@@ -147,37 +221,76 @@ final class NotchController {
         state.isOpen ? close() : open()
     }
 
+    private func startPeek() {
+        hoverStart = nil
+        lastInside = Date()
+        state.peeking = true
+        panel.ignoresMouseEvents = false
+    }
+
+    private func endPeek() {
+        guard state.peeking else { return }
+        state.peeking = false
+        panel.ignoresMouseEvents = true
+    }
+
+    /// Only the black shape takes clicks; everywhere else they go to the apps below.
+    private func takeMouse(over shape: NSRect, at point: NSPoint) {
+        let ignore = !shape.insetBy(dx: -1, dy: -2).contains(point)
+        if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
+    }
+
+    /// Runs 30 times a second: keep it cheap.
     private func pollMouse() {
         let point = NSEvent.mouseLocation
         let now = Date()
         let pressed = (NSEvent.pressedMouseButtons & 1) != 0
-        let dragCount = NSPasteboard(name: .drag).changeCount
-        if pressed && !wasPressed { dragCountAtPress = dragCount }
+        var dragging = false
+        if pressed {
+            // The drag pasteboard is only worth asking while the button is down.
+            let count = dragPasteboard.changeCount
+            if !wasPressed { dragCountAtPress = count }
+            dragging = count != dragCountAtPress
+        }
         wasPressed = pressed
-        let dragging = pressed && dragCount != dragCountAtPress
+        if dragging { lastDrag = now }
 
         if !state.isOpen {
-            if hotRect().contains(point) {
-                if dragging {
-                    open(mode: .box)
-                } else if !pressed {
-                    if hoverStart == nil { hoverStart = now }
-                    if let start = hoverStart, now.timeIntervalSince(start) >= 0.12 {
-                        hoverStart = nil
-                        open()
-                    }
+            if dragging && (dragHotRect().contains(point) || hotRect().contains(point)) {
+                open(mode: .box, byDrag: true)
+                return
+            }
+            if state.peeking {
+                let peek = peekRect()
+                takeMouse(over: peek, at: point)
+                if peek.insetBy(dx: -6, dy: -6).contains(point) || hotRect().contains(point) {
+                    lastInside = now
+                } else if now.timeIntervalSince(lastInside) > peekLinger {
+                    endPeek()
                 }
+                return
+            }
+            if !pressed && hotRect().contains(point) {
+                if hoverStart == nil { hoverStart = now }
+                if let start = hoverStart, now.timeIntervalSince(start) >= hoverDelay { startPeek() }
             } else {
                 hoverStart = nil
             }
             return
         }
 
-        let inside = openRect().insetBy(dx: -14, dy: -14).contains(point)
+        let shape = openRect()
+        var zone = shape.insetBy(dx: -14, dy: -14)
+        if dragging { zone = zone.union(dragHotRect()) }
+        let inside = zone.contains(point)
         if inside { lastInside = now }
-        if state.dragActive != (dragging && inside) { state.dragActive = dragging && inside }
-        let pinned = state.inputFocused || (model.mode == .claude && model.chat.isStreaming) || dragging
-        if !inside && !pinned && now.timeIntervalSince(lastInside) > 0.45 {
+        takeMouse(over: shape, at: point)
+        let dragOver = dragging && inside
+        if state.dragActive != dragOver { state.dragActive = dragOver }
+        let recentDrag = now.timeIntervalSince(lastDrag) < dragLeaveDelay
+        let pinned = state.inputFocused || (model.mode == .claude && model.chat.isStreaming) || dragging || recentDrag
+        let delay = state.openedByDrag ? dragLeaveDelay : leaveDelay
+        if !inside && !pinned && now.timeIntervalSince(lastInside) > delay {
             close()
         }
     }

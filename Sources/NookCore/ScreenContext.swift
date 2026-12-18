@@ -46,13 +46,7 @@ public enum ScreenContextClassifier {
                                 menuBarVisible: Bool,
                                 windows: [WindowSnapshot],
                                 ownPID: Int32) -> ScreenContext {
-        let relevant = windows.filter { window in
-            guard window.layer == 0, window.alpha > 0.01, window.ownerPID != ownPID else { return false }
-            if let owner = window.ownerName, ignoredOwners.contains(owner) { return false }
-            guard window.bounds.width >= 120, window.bounds.height >= 80 else { return false }
-            let overlap = window.bounds.intersection(screen)
-            return !overlap.isNull && overlap.width >= 60 && overlap.height >= 60
-        }
+        let relevant = windows.filter { isAppWindow($0, on: screen, ownPID: ownPID) }
 
         if systemFullScreen && !relevant.isEmpty { return .fullscreen }
         if relevant.isEmpty { return .desktop }
@@ -66,5 +60,48 @@ public enum ScreenContextClassifier {
             if covering { return .fullscreen }
         }
         return .windowed
+    }
+
+    /// A normal app window of reasonable size that shows on `screen`.
+    static func isAppWindow(_ window: WindowSnapshot, on screen: CGRect, ownPID: Int32) -> Bool {
+        guard window.layer == 0, window.alpha > 0.01, window.ownerPID != ownPID else { return false }
+        if let owner = window.ownerName, ignoredOwners.contains(owner) { return false }
+        guard window.bounds.width >= 120, window.bounds.height >= 80 else { return false }
+        let overlap = window.bounds.intersection(screen)
+        return !overlap.isNull && overlap.width >= 60 && overlap.height >= 60
+    }
+
+    /// Where a window's top edge sits right under the menu bar: little Claude can walk there.
+    ///
+    /// - Parameters:
+    ///   - screen: the screen's frame in global CG coordinates (origin top-left).
+    ///   - menuBarHeight: height of the menu bar in points.
+    ///   - tolerance: how far below the menu bar a window's top may be and still count.
+    /// - Returns: sorted, merged x ranges in points from the screen's left edge.
+    public static func topSpans(screen: CGRect,
+                                windows: [WindowSnapshot],
+                                menuBarHeight: Double,
+                                ownPID: Int32,
+                                tolerance: Double = 8) -> [ClosedRange<Double>] {
+        let underMenuBar = Double(screen.minY) + menuBarHeight
+        var spans: [ClosedRange<Double>] = []
+        for window in windows where isAppWindow(window, on: screen, ownPID: ownPID) {
+            let top = Double(window.bounds.minY)
+            // Its top must reach up to the menu bar (or hide behind it), and the window must go on below it.
+            guard top <= underMenuBar + tolerance, Double(window.bounds.maxY) > underMenuBar + tolerance else { continue }
+            let low = max(0, Double(window.bounds.minX - screen.minX))
+            let high = min(Double(screen.width), Double(window.bounds.maxX - screen.minX))
+            if low < high { spans.append(low...high) }
+        }
+        spans.sort { $0.lowerBound < $1.lowerBound }
+        var merged: [ClosedRange<Double>] = []
+        for span in spans {
+            if let last = merged.last, span.lowerBound <= last.upperBound + 1 {
+                merged[merged.count - 1] = last.lowerBound...max(last.upperBound, span.upperBound)
+            } else {
+                merged.append(span)
+            }
+        }
+        return merged
     }
 }

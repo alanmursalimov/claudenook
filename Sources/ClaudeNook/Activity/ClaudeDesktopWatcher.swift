@@ -1,9 +1,10 @@
 import AppKit
 import ApplicationServices
+import NookCore
 
 /// Experimental: tells whether the Claude desktop app is generating a reply, by looking for its
 /// "Stop" button through the Accessibility API. Needs Accessibility permission and may break when
-/// the app's interface changes.
+/// the app's interface changes. Keeps showing "busy" while the app's window is on another desktop.
 final class ClaudeDesktopWatcher {
     static let bundleIDs = ["com.anthropic.claudefordesktop", "com.anthropic.claude"]
 
@@ -12,6 +13,21 @@ final class ClaudeDesktopWatcher {
     private let queue = DispatchQueue(label: "claudenook.desktop-watcher", qos: .utility)
     private var lastBusy = false
     private var primed = Set<pid_t>()
+    /// Two misses in a row before going idle; keeps the last state while the window is on another Space.
+    private var filter = DesktopBusyFilter()
+    /// The composer: the container the stop (or send) button was last found in. Searched first, so
+    /// most polls don't have to walk the whole conversation.
+    private var anchor: AXUIElement?
+    private var pollCount = 0
+    /// A send button seen during the last full search (to find the composer while idle).
+    private var sendButton: AXUIElement?
+
+    /// Roles whose children never hold a button worth finding; skipping them keeps long
+    /// conversations (thousands of text nodes) inside the search budget.
+    private static let leafRoles: Set<String> = [
+        kAXStaticTextRole as String, kAXImageRole as String, kAXTextAreaRole as String,
+        kAXTextFieldRole as String, "AXLink", "AXHeading",
+    ]
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
@@ -32,14 +48,20 @@ final class ClaudeDesktopWatcher {
     func stop() {
         timer?.cancel()
         timer = nil
-        queue.async { [weak self] in self?.report(false) }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.anchor = nil
+            self.sendButton = nil
+            self.observe(.gone)
+        }
     }
 
     private func poll() {
         guard AXIsProcessTrusted(),
               let app = Self.bundleIDs.lazy.compactMap({ NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }).first
         else {
-            report(false)
+            anchor = nil
+            observe(.gone)
             return
         }
         let pid = app.processIdentifier
@@ -49,34 +71,99 @@ final class ClaudeDesktopWatcher {
             AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
             primed.insert(pid)
         }
-        var budget = 4000
-        var busy = false
-        for window in children(of: element, attribute: kAXWindowsAttribute as String) {
-            if search(window, depth: 0, budget: &budget) {
-                busy = true
-                break
+
+        var value: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value)
+        let windows = (value as? [AnyObject])?.map { $0 as! AXUIElement } ?? []
+        if windows.isEmpty {
+            // kAXWindows only lists windows on the current Space: after switching desktops (or with
+            // the app fullscreen elsewhere) it's empty although the app keeps working. Keep the last
+            // state then, unless the app really has no window left.
+            let axFailed = error != .success && error != .noValue
+            let elsewhere = axFailed || Self.hasWindowsElsewhere(pid)
+            observe(elsewhere ? .hidden : .idle)
+            return
+        }
+
+        // Fast path: the stop button appears where the send button was. Still walk the whole
+        // window every few polls in case it shows up somewhere else.
+        pollCount += 1
+        if let anchor, string(anchor, kAXRoleAttribute as String) != nil {
+            var budget = 600
+            if findStop(anchor, depth: 0, budget: &budget) != nil {
+                observe(.busy)
+                return
+            }
+            if pollCount % 4 != 0 {
+                observe(.idle)
+                return
             }
         }
-        report(busy)
+        var budget = 8000
+        sendButton = nil
+        for window in windows {
+            if let button = findStop(window, depth: 0, budget: &budget) {
+                anchor = composer(around: button)
+                observe(.busy)
+                return
+            }
+        }
+        if let sendButton { anchor = composer(around: sendButton) }
+        sendButton = nil
+        observe(.idle)
     }
 
-    private func search(_ element: AXUIElement, depth: Int, budget: inout Int) -> Bool {
-        guard budget > 0, depth < 45 else { return false }
+    private func composer(around button: AXUIElement) -> AXUIElement? {
+        guard let parent = parent(of: button) else { return nil }
+        return self.parent(of: parent) ?? parent
+    }
+
+    private static func isSendLabel(_ label: String) -> Bool {
+        let lower = label.lowercased()
+        return ["send", "senden", "envoyer", "enviar", "invia"].contains { lower.hasPrefix($0) }
+    }
+
+    /// Depth-first, last child first: the composer (and its stop button) sits at the end of the
+    /// window, after the whole conversation.
+    private func findStop(_ element: AXUIElement, depth: Int, budget: inout Int) -> AXUIElement? {
+        guard budget > 0, depth < 80 else { return nil }
         budget -= 1
-        if (string(element, kAXRoleAttribute as String)) == (kAXButtonRole as String) {
+        guard let role = string(element, kAXRoleAttribute as String) else { return nil }
+        if role == (kAXButtonRole as String) {
             let label = [kAXDescriptionAttribute, kAXTitleAttribute, kAXHelpAttribute]
                 .compactMap { string(element, $0 as String) }
                 .joined(separator: " ")
-                .lowercased()
-            if label.contains("stop response") || label.contains("stop generating")
-                || label == "stop" || label.hasPrefix("stop ") {
-                return true
-            }
+            if StopButtonLabel.matches(label) { return element }
+            if sendButton == nil, Self.isSendLabel(label) { sendButton = element }
+            return nil
         }
-        for child in children(of: element, attribute: kAXChildrenAttribute as String) {
-            if search(child, depth: depth + 1, budget: &budget) { return true }
+        if Self.leafRoles.contains(role) { return nil }
+        for child in children(of: element, attribute: kAXChildrenAttribute as String).reversed() {
+            if let hit = findStop(child, depth: depth + 1, budget: &budget) { return hit }
         }
-        return false
+        return nil
+    }
+
+    /// Whether the app has a real window somewhere, e.g. on another desktop. Window owner and
+    /// bounds don't need Screen Recording permission.
+    private static func hasWindowsElsewhere(_ pid: pid_t) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+        return list.contains { info in
+            guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+            else { return false }
+            return rect.width >= 300 && rect.height >= 200
+        }
+    }
+
+    private func parent(of element: AXUIElement) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
     }
 
     private func string(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -90,6 +177,10 @@ final class ClaudeDesktopWatcher {
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
               let array = value as? [AnyObject] else { return [] }
         return array.map { $0 as! AXUIElement }
+    }
+
+    private func observe(_ observation: DesktopBusyFilter.Observation) {
+        report(filter.observe(observation, at: Date()))
     }
 
     private func report(_ busy: Bool) {

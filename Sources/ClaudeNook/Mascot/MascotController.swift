@@ -25,6 +25,8 @@ final class MascotController: ObservableObject {
     var activityProvider: () -> Activity = { .idle }
     /// What the notch panel covers right now, in screen x points from the left edge (read every frame).
     var obstacleProvider: () -> ClosedRange<Double>? = { nil }
+    /// Whether the chat is open (and you are typing in it), read every frame.
+    var attentionProvider: () -> MascotAttention = { .none }
 
     private var brain = MascotBrain(x: 300)
     private var rng = SystemRandom()
@@ -34,6 +36,8 @@ final class MascotController: ObservableObject {
     private var lastStep = CACurrentMediaTime()
     private var geometry = NotchGeometry.detect()
     private var observers: [NSObjectProtocol] = []
+    /// Tops of windows right under the menu bar (screen x from the left edge), from the last context check.
+    private var windowTops: [ClosedRange<Double>] = []
 
     var currentActivity: Activity { activityProvider() }
 
@@ -113,8 +117,15 @@ final class MascotController: ObservableObject {
         let dt = min(0.1, now - lastStep)
         lastStep = now
         let notchRange = obstacleProvider() ?? layout.notch.map { Double($0.minX)...Double($0.maxX) }
-        let world = MascotWorld(width: Double(layout.width), notch: notchRange,
-                                context: context, activity: activityProvider())
+        let width = Double(layout.width)
+        let ground: [ClosedRange<Double>]
+        switch context {
+        case .fullscreen: ground = [0...width]
+        case .windowed: ground = windowTops
+        case .desktop: ground = []
+        }
+        let world = MascotWorld(width: width, notch: notchRange, context: context, activity: activityProvider(),
+                                attention: attentionProvider(), ground: ground)
         brain.halfWidth = Double(pixel) * 7
         brain.step(dt: dt, world: world, rng: &rng)
         state = brain.state
@@ -145,9 +156,14 @@ final class MascotController: ObservableObject {
         }
 
         let systemFullScreen = NSApp.currentSystemPresentationOptions.contains(.fullScreen)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
         let newContext = ScreenContextClassifier.classify(
             screen: screenCG, systemFullScreen: systemFullScreen, menuBarVisible: menuBarVisible,
-            windows: windows, ownPID: ProcessInfo.processInfo.processIdentifier)
+            windows: windows, ownPID: ownPID)
+        windowTops = ScreenContextClassifier.topSpans(
+            screen: screenCG, windows: windows, menuBarHeight: Double(geometry.menuBarHeight), ownPID: ownPID)
+        let roam = UserDefaults.standard.double(forKey: SettingsKey.mascotRoam)
+        brain.roam = roam > 0 ? roam : 300
 
         if newContext != context || opacity == 0 {
             opacity = 0
@@ -180,48 +196,68 @@ struct MascotView: View {
         let x = CGFloat(state.x)
         let alert = controller.currentActivity == .waiting
         let spriteHeight = CGFloat(PixelSprite.gridHeight) * p
+        let context = controller.context
 
-        switch controller.context {
-        case .windowed, .fullscreen:
-            let ground = controller.context == .windowed ? layout.menuBarHeight : layout.stripHeight
-            if ground <= 1 {
-                // Fullscreen on a screen without a notch: walk on the ceiling.
-                let anchor = CGPoint(x: x, y: 0)
-                PixelSprite.draw(pose, in: ctx, at: anchor, pixel: p, facing: state.facing, time: t, upsideDown: true)
-                return
-            }
-            let anchor = CGPoint(x: x, y: ground - CGFloat(state.lift))
-            PixelSprite.draw(pose, in: ctx, at: anchor, pixel: p, facing: state.facing, time: t)
-            let head = CGPoint(x: x, y: anchor.y - spriteHeight + (pose == .sit || pose == .type || pose == .sleep ? 2 * p : 0))
-            if pose.isAsleep { PixelSprite.drawZzz(in: ctx, head: head, pixel: p, time: t) }
-            if alert { PixelSprite.drawAlert(in: ctx, head: head, pixel: p, time: t) }
-
-        case .desktop:
+        if pose.isHanging {
             let top = layout.notch?.maxY ?? layout.menuBarHeight
-            if pose.isHanging {
-                let thread = CGFloat(state.thread)
-                let swingSpeed = pose == .hangSleep ? 0.8 : 1.7
-                let swing = CGFloat(sin(t * swingSpeed)) * p * 1.5 * (thread / 44)
-                let attach = CGPoint(x: x + swing, y: top + thread)
-                var line = Path()
-                line.move(to: CGPoint(x: x, y: top))
-                line.addLine(to: CGPoint(x: attach.x, y: attach.y + p))
-                ctx.stroke(line, with: .color(ClaudeTheme.cream.opacity(0.65)), lineWidth: max(1, p * 0.45))
-                PixelSprite.draw(pose, in: ctx, at: attach, pixel: p, facing: state.facing, time: t, upsideDown: true)
-                let bottom = CGPoint(x: attach.x, y: attach.y + spriteHeight)
-                if pose == .hangSleep { PixelSprite.drawZzz(in: ctx, head: CGPoint(x: bottom.x, y: bottom.y + p * 8), pixel: p, time: t) }
-                if alert { PixelSprite.drawAlert(in: ctx, head: CGPoint(x: bottom.x, y: bottom.y + p * 10), pixel: p, time: t) }
-            } else {
-                let bobSpeed = pose == .hoverSleep ? 0.9 : 2.2
-                let bob = CGFloat(sin(t * bobSpeed)) * p
-                let feet = layout.menuBarHeight + 8 + spriteHeight + bob
-                let anchor = CGPoint(x: x, y: feet)
-                PixelSprite.draw(pose, in: ctx, at: anchor, pixel: p, facing: state.facing, time: t)
-                let seated = pose == .hoverType || pose == .hoverSleep
-                let head = CGPoint(x: x, y: anchor.y - spriteHeight + (seated ? 2 * p : 0))
-                if pose.isAsleep { PixelSprite.drawZzz(in: ctx, head: head, pixel: p, time: t) }
-                if alert { PixelSprite.drawAlert(in: ctx, head: head, pixel: p, time: t) }
-            }
+            let thread = CGFloat(state.thread)
+            let swingSpeed = pose == .hangSleep ? 0.8 : 1.7
+            let swing = CGFloat(sin(t * swingSpeed)) * p * 1.5 * (thread / 44)
+            let attach = CGPoint(x: x + swing, y: top + thread)
+            var line = Path()
+            line.move(to: CGPoint(x: x, y: top))
+            line.addLine(to: CGPoint(x: attach.x, y: attach.y + p))
+            ctx.stroke(line, with: .color(ClaudeTheme.cream.opacity(0.65)), lineWidth: max(1, p * 0.45))
+            PixelSprite.draw(pose, in: ctx, at: attach, pixel: p, facing: state.facing, time: t, upsideDown: true)
+            let bottom = CGPoint(x: attach.x, y: attach.y + spriteHeight)
+            if pose == .hangSleep { PixelSprite.drawZzz(in: ctx, head: CGPoint(x: bottom.x, y: bottom.y + p * 8), pixel: p, time: t) }
+            if alert { PixelSprite.drawAlert(in: ctx, head: CGPoint(x: bottom.x, y: bottom.y + p * 10), pixel: p, time: t, facing: state.facing) }
+            return
+        }
+
+        // Feet on the edge: the bottom of the menu bar (over a window) or of the black strip.
+        let edge = context == .fullscreen ? layout.stripHeight : layout.menuBarHeight
+        // Fullscreen on a screen without a notch: he walks upside down on the ceiling.
+        let ceiling = context == .fullscreen && edge <= 1
+        // Feet on the hoverboard, below the menu bar.
+        let bobSpeed = pose == .hoverSleep ? 0.9 : 2.2
+        let bob = CGFloat(sin(t * bobSpeed)) * p
+        let hover = max(layout.menuBarHeight, layout.stripHeight) + 8 + spriteHeight + bob
+
+        if pose.isOnEdge && ceiling {
+            PixelSprite.draw(pose, in: ctx, at: CGPoint(x: x, y: 0), pixel: p, facing: state.facing,
+                             time: t, upsideDown: true, nodding: state.typing)
+            return
+        }
+
+        let feet: CGFloat
+        if pose.isOnEdge {
+            feet = edge - CGFloat(state.lift)
+        } else {
+            // Getting on or off the board slides between the two heights, so nothing jumps.
+            let air = Self.airborne(pose, progress: state.progress)
+            let ground = ceiling ? spriteHeight + p : edge
+            feet = ground + (hover - ground) * air
+        }
+        let anchor = CGPoint(x: x, y: feet)
+        PixelSprite.draw(pose, in: ctx, at: anchor, pixel: p, facing: state.facing, time: t,
+                         progress: state.progress, nodding: state.typing)
+        let seated: Set<MascotPose> = [.sit, .type, .sleep, .hoverType, .hoverSleep]
+        let head = CGPoint(x: x, y: anchor.y - spriteHeight + (seated.contains(pose) ? 2 * p : 0))
+        if pose.isAsleep { PixelSprite.drawZzz(in: ctx, head: head, pixel: p, time: t) }
+        if alert { PixelSprite.drawAlert(in: ctx, head: head, pixel: p, time: t, facing: state.facing) }
+    }
+
+    /// 0 on the edge, 1 at hover height.
+    static func airborne(_ pose: MascotPose, progress: Double) -> CGFloat {
+        func ease(_ v: Double) -> CGFloat {
+            let c = min(1, max(0, v))
+            return CGFloat(c * c * (3 - 2 * c))
+        }
+        switch pose {
+        case .boardUp: return progress < 0.55 ? 0 : ease((progress - 0.55) / 0.45)
+        case .boardDown: return progress < 0.45 ? 1 - ease(progress / 0.45) : 0
+        default: return pose.isOnEdge ? 0 : 1
         }
     }
 }

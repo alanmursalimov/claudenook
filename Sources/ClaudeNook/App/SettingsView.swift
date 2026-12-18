@@ -141,6 +141,8 @@ struct SettingsView: View {
                 }
             }
 
+            GoogleCalendarSettingsSection(google: model.calendar.google)
+
             Section {
                 HStack(spacing: 10) {
                     SparkShape().fill(ClaudeTheme.orange).frame(width: 22, height: 22)

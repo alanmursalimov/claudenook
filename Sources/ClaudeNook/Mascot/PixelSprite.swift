@@ -72,6 +72,15 @@ enum PixelSprite {
         case .typing:
             px += [Pixel(x: 1, y: r, ink: .body), Pixel(x: 11, y: r, ink: .body), Pixel(x: 12, y: r, ink: .body)]
             px.append(Pixel(x: 13, y: frame % 2 == 0 ? r + 1 : r, ink: .body))
+        case .pump:
+            // Running: one arm swings forward and up while the other swings back.
+            if frame % 2 == 0 {
+                px += [Pixel(x: 1, y: r, ink: .body), Pixel(x: 0, y: r + 1, ink: .body),
+                       Pixel(x: 11, y: r, ink: .body), Pixel(x: 12, y: r - 1, ink: .body)]
+            } else {
+                px += [Pixel(x: 1, y: r, ink: .body), Pixel(x: 0, y: r - 1, ink: .body),
+                       Pixel(x: 11, y: r, ink: .body), Pixel(x: 12, y: r + 1, ink: .body)]
+            }
         case .climb:
             if frame % 2 == 0 {
                 px += [Pixel(x: 1, y: r - 1, ink: .body), Pixel(x: 0, y: r - 2, ink: .body),
@@ -84,8 +93,8 @@ enum PixelSprite {
     }
 
     private enum EyeState { case open, closed }
-    private enum Arms { case down, wave, typing, climb }
-    private enum Legs { case stand, stride, tucked, none }
+    private enum Arms { case down, wave, typing, pump, climb }
+    private enum Legs { case stand, stride, leap, tucked, none }
 
     private static func legs(_ legs: Legs, into px: inout [Pixel]) {
         switch legs {
@@ -97,6 +106,10 @@ enum PixelSprite {
         case .stride:
             for col in [2, 4, 8, 10] { px.append(Pixel(x: col, y: 6, ink: .body)) }
             for col in [1, 5, 7, 11] { px.append(Pixel(x: col, y: 7, ink: .body)) }
+        case .leap:
+            // Mid-stride while running: legs flung wide.
+            for col in [1, 3, 9, 11] { px.append(Pixel(x: col, y: 6, ink: .body)) }
+            for col in [0, 12] { px.append(Pixel(x: col, y: 7, ink: .body)) }
         case .tucked:
             for col in [3, 4, 8, 9] { px.append(Pixel(x: col, y: 6, ink: .body)) }
         case .none:
@@ -121,6 +134,28 @@ enum PixelSprite {
         }
     }
 
+    /// Shifts pixels: `dx` columns forward, `dy` rows down, only those on `rows` if given.
+    private static func shift(_ px: inout [Pixel], dx: Int = 0, dy: Int = 0, rows: ClosedRange<Int>? = nil) {
+        for i in px.indices where rows?.contains(px[i].y) ?? true {
+            px[i].x += dx
+            px[i].y += dy
+        }
+    }
+
+    /// Standing and looking toward the chat; bobbing along and leaning in while you type.
+    private static func watcher(time: Double, eyes: EyeState, nodding: Bool, into px: inout [Pixel]) {
+        var figure: [Pixel] = []
+        let nod = nodding && Int(time * 5) % 2 == 0
+        body(drop: nod ? 1 : 0, look: 1, eyes: eyes, arms: .down, frame: 0, into: &figure)
+        if nodding { shift(&figure, dx: 1, rows: (nod ? 1 : 0)...(nod ? 3 : 2)) }
+        if nod {
+            for col in [2, 4, 8, 10] { figure.append(Pixel(x: col, y: 7, ink: .body)) }
+        } else {
+            legs(.stand, into: &figure)
+        }
+        px += figure
+    }
+
     /// Hoverboard under his feet: rows 8–9, sparks below.
     private static func hoverboard(frame: Int, into px: inout [Pixel]) {
         for col in -3...19 { px.append(Pixel(x: col, y: 8, ink: .board)) }
@@ -134,7 +169,10 @@ enum PixelSprite {
     // MARK: Poses
 
     /// Pixels for a pose, facing right, right side up.
-    static func pixels(for pose: MascotPose, time: Double) -> [Pixel] {
+    /// - Parameters:
+    ///   - progress: how far through a timed pose (getting on or off the board) he is, 0...1.
+    ///   - nodding: you are typing in the chat he watches.
+    static func pixels(for pose: MascotPose, time: Double, progress: Double = 0, nodding: Bool = false) -> [Pixel] {
         var px: [Pixel] = []
         px.reserveCapacity(120)
         let fast = Int(time * 8)
@@ -146,6 +184,21 @@ enum PixelSprite {
         case .walk:
             body(drop: 0, look: 1, eyes: eyes, arms: .down, frame: fast, into: &px)
             legs(fast % 2 == 0 ? .stand : .stride, into: &px)
+        case .run:
+            let cycle = Int(time * 14)
+            var figure: [Pixel] = []
+            body(drop: 0, look: 1, eyes: eyes, arms: .pump, frame: cycle, into: &figure)
+            shift(&figure, dx: 1, rows: 0...2) // leaning into it
+            legs(cycle % 2 == 0 ? .stride : .leap, into: &figure)
+            px += figure
+            // Speed lines behind him.
+            for (i, row) in [1, 3, 5].enumerated() where (cycle + i) % 3 != 0 {
+                let back = (cycle + i) % 2
+                px.append(Pixel(x: -1 - back, y: row, ink: .thread))
+                px.append(Pixel(x: -2 - back, y: row, ink: .thread))
+            }
+        case .watch:
+            watcher(time: time, eyes: eyes, nodding: nodding, into: &px)
         case .stand:
             body(drop: 0, look: 0, eyes: eyes, arms: .down, frame: 0, into: &px)
             legs(.stand, into: &px)
@@ -184,6 +237,36 @@ enum PixelSprite {
             body(drop: 2, look: 0, eyes: .closed, arms: .down, frame: 0, into: &px)
             laptopClosed(baseRow: 7, into: &px)
             hoverboard(frame: Int(time * 3), into: &px)
+        case .hoverWatch:
+            watcher(time: time, eyes: eyes, nodding: nodding, into: &px)
+            laptopClosed(baseRow: 7, into: &px)
+            hoverboard(frame: fast, into: &px)
+        case .boardUp, .boardDown:
+            // Up: the board flies in from behind, he hops on (the view then lifts them both).
+            // Down: (the view lowers them both) he hops off and the board zooms away ahead.
+            let up = pose == .boardUp
+            let p = min(1, max(0, progress))
+            let offset: Int
+            let hop: Int
+            if up {
+                offset = p < 0.4 ? -Int(((0.4 - p) / 0.4 * 26).rounded()) : 0
+                hop = p >= 0.4 && p < 0.58 ? (p < 0.49 ? 2 : 1) : 0
+            } else {
+                offset = p > 0.6 ? Int(((p - 0.6) / 0.4 * 30).rounded()) : 0
+                hop = p >= 0.45 && p < 0.62 ? (p < 0.53 ? 2 : 1) : 0
+            }
+            var figure: [Pixel] = []
+            let watchingBoard = up ? p < 0.4 : p > 0.62
+            body(drop: 0, look: watchingBoard ? (up ? -1 : 1) : 0, eyes: hop > 0 ? .open : eyes,
+                 arms: hop > 0 ? .wave : .down, frame: 1, into: &figure)
+            legs(hop > 0 ? .tucked : .stand, into: &figure)
+            shift(&figure, dy: -hop)
+            px += figure
+            var board: [Pixel] = []
+            laptopClosed(baseRow: 7, into: &board)
+            hoverboard(frame: fast, into: &board)
+            shift(&board, dx: offset)
+            px += board
         case .hangDrop, .hang:
             body(drop: 0, look: 0, eyes: eyes, arms: .down, frame: 0, into: &px)
             legs(.stand, into: &px)
@@ -205,8 +288,9 @@ enum PixelSprite {
     ///             Upside down: the point his legs hang from (top of row 7 after flipping).
     ///   - pixel: point size of one pixel.
     static func draw(_ pose: MascotPose, in ctx: GraphicsContext, at anchor: CGPoint, pixel p: CGFloat,
-                     facing: Int, time: Double, upsideDown: Bool = false) {
-        let pixels = pixels(for: pose, time: time)
+                     facing: Int, time: Double, upsideDown: Bool = false,
+                     progress: Double = 0, nodding: Bool = false) {
+        let pixels = pixels(for: pose, time: time, progress: progress, nodding: nodding)
         var paths: [Ink: Path] = [:]
         for pixel in pixels {
             let col = facing >= 0 ? pixel.x : (gridWidth - 1 - pixel.x)
@@ -245,9 +329,14 @@ enum PixelSprite {
     }
 
     /// A small "!" speech bubble: Claude Code wants your attention.
-    static func drawAlert(in ctx: GraphicsContext, head: CGPoint, pixel p: CGFloat, time: Double) {
+    /// Above his head, or beside it (behind him) when there is no room above before the top of the screen.
+    static func drawAlert(in ctx: GraphicsContext, head: CGPoint, pixel p: CGFloat, time: Double, facing: Int = 1) {
         let bounce = CGFloat(sin(time * 6)) * p * 0.6
-        let rect = CGRect(x: head.x + p * 3, y: head.y - p * 9 + bounce, width: p * 5, height: p * 7)
+        var rect = CGRect(x: head.x + p * 3, y: head.y - p * 9 + bounce, width: p * 5, height: p * 7)
+        if rect.minY < 1 {
+            rect.origin.x = facing >= 0 ? head.x - p * 12 : head.x + p * 7
+            rect.origin.y = max(1, head.y + bounce)
+        }
         ctx.fill(Path(roundedRect: rect, cornerRadius: p * 1.2), with: .color(ClaudeTheme.cream))
         var mark = Path()
         mark.addRect(CGRect(x: rect.minX + p * 2, y: rect.minY + p, width: p, height: p * 3))

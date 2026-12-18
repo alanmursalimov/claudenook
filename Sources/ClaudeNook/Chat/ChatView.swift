@@ -5,9 +5,58 @@ import NookCore
 struct ChatView: View {
     @ObservedObject var chat: ChatModel
     @ObservedObject var state: NotchViewState
+    @ObservedObject private var model = AppModel.shared
     @FocusState private var inputFocused: Bool
 
     var body: some View {
+        VStack(spacing: 8) {
+            header
+            switch model.chatKind {
+            case .web:
+                WebChatView(web: .shared) { focused in
+                    if state.inputFocused != focused { state.inputFocused = focused }
+                }
+            case .code:
+                codeChat
+            }
+        }
+        .onChange(of: inputFocused) { _, focused in
+            if model.chatKind == .code { state.inputFocused = focused }
+        }
+        .onChange(of: state.focusRequest) { _, _ in
+            if model.chatKind == .web {
+                WebChatController.shared.focus()
+            } else {
+                inputFocused = true
+            }
+        }
+        .onChange(of: model.chatKind) { _, _ in
+            // The other chat had the keyboard; don't keep the notch pinned for it.
+            inputFocused = false
+            state.inputFocused = false
+        }
+        .onChange(of: chat.input) { old, new in
+            // Keystrokes, not sending (clears the field) or pasting a whole block.
+            if abs(new.count - old.count) <= 3 { model.noteTyping() }
+        }
+    }
+
+    /// "Chat | Code" on the left; the model menu (Code) or page buttons (Chat) on the right.
+    private var header: some View {
+        HStack(spacing: 6) {
+            ChatKindToggle(kind: $model.chatKind)
+            Spacer(minLength: 0)
+            switch model.chatKind {
+            case .code:
+                ModelPicker(selection: $chat.modelId)
+            case .web:
+                WebChatButtons(web: .shared)
+            }
+        }
+        .frame(height: 22)
+    }
+
+    @ViewBuilder private var codeChat: some View {
         VStack(spacing: 8) {
             if chat.messages.isEmpty {
                 EmptyChat(model: chat.model)
@@ -31,14 +80,10 @@ struct ChatView: View {
             }
             inputBar
         }
-        .onChange(of: inputFocused) { _, focused in state.inputFocused = focused }
-        .onChange(of: state.focusRequest) { _, _ in inputFocused = true }
     }
 
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            ModelPicker(selection: $chat.modelId)
-                .padding(.bottom, 3)
             TextField("Ask Claude…", text: $chat.input, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(ClaudeTheme.sans(13))
@@ -72,6 +117,84 @@ struct ChatView: View {
 
     private var canSend: Bool {
         !chat.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// "Chat | Code": claude.ai with your account (memories, projects) or the Claude Code CLI.
+private struct ChatKindToggle: View {
+    @Binding var kind: ChatKind
+    @Namespace private var namespace
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment(.web, title: "Chat", systemImage: "bubble.left.fill",
+                    help: "claude.ai: your account, memories and projects")
+            segment(.code, title: "Code", systemImage: "chevron.left.forwardslash.chevron.right",
+                    help: "Claude Code on this Mac")
+        }
+        .padding(2)
+        .background(Capsule().fill(ClaudeTheme.card))
+        .overlay(Capsule().stroke(ClaudeTheme.stroke))
+        .fixedSize()
+    }
+
+    private func segment(_ value: ChatKind, title: String, systemImage: String, help: String) -> some View {
+        let selected = kind == value
+        return Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { kind = value }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: systemImage).font(.system(size: 8, weight: .semibold))
+                Text(title).font(ClaudeTheme.sans(10.5, weight: .semibold))
+            }
+            .foregroundStyle(selected ? ClaudeTheme.ink : ClaudeTheme.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background {
+                if selected {
+                    Capsule().fill(ClaudeTheme.orange).matchedGeometryEffect(id: "chatKind", in: namespace)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+/// Reload / open in browser, for the claude.ai page.
+private struct WebChatButtons: View {
+    @ObservedObject var web: WebChatController
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if web.isLoading {
+                ProgressView().controlSize(.mini).frame(width: 22, height: 20)
+            } else {
+                HeaderIconButton(systemImage: "arrow.clockwise", help: "Reload") { web.reload() }
+            }
+            HeaderIconButton(systemImage: "safari", help: "Open in browser") { web.openInBrowser() }
+        }
+    }
+}
+
+private struct HeaderIconButton: View {
+    let systemImage: String
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(hovering ? ClaudeTheme.cream : ClaudeTheme.secondary)
+                .frame(width: 22, height: 20)
+                .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? ClaudeTheme.cardHigh : .clear))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
     }
 }
 

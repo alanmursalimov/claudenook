@@ -164,9 +164,13 @@ final class MascotBrainTests: XCTestCase {
     }
 
     func testEdgePosesFollowActivity() {
+        // Work happens at the spot right of the notch: he runs there first, then types.
         var brain = MascotBrain(x: 200)
         run(&brain, world(.windowed, .thinking), seconds: 0.1)
+        XCTAssertEqual(brain.state.pose, .run)
+        run(&brain, world(.windowed, .thinking), seconds: 10)
         XCTAssertEqual(brain.state.pose, .type)
+        XCTAssertEqual(brain.state.x, brain.spot(in: world(.windowed, .thinking)), accuracy: 0.001)
         run(&brain, world(.windowed, .sleeping), seconds: 0.1)
         XCTAssertEqual(brain.state.pose, .sleep)
         run(&brain, world(.fullscreen, .waiting), seconds: 0.1)
@@ -189,8 +193,10 @@ final class MascotBrainTests: XCTestCase {
 
     func testDesktopHoverAndHang() {
         var brain = MascotBrain(x: 300)
-        run(&brain, world(.desktop, .thinking), seconds: 0.1)
+        // Flies over to the spot right of the notch to work there.
+        run(&brain, world(.desktop, .thinking), seconds: 10)
         XCTAssertEqual(brain.state.pose, .hoverType)
+        XCTAssertEqual(brain.state.x, brain.spot(in: world(.desktop, .thinking)), accuracy: 10)
         run(&brain, world(.desktop, .sleeping), seconds: 0.1)
         XCTAssertEqual(brain.state.pose, .hoverSleep)
 
@@ -222,15 +228,16 @@ final class MascotBrainTests: XCTestCase {
     }
 
     func testMovesOutWhenTheNotchGrows() {
+        // (Working now happens at the spot right of the notch, so this uses a pose that stays put.)
         var brain = MascotBrain(x: 600)
-        run(&brain, world(.windowed, .thinking), seconds: 0.1)
-        XCTAssertEqual(brain.state.pose, .type)
+        run(&brain, world(.windowed, .sleeping), seconds: 0.1)
+        XCTAssertEqual(brain.state.pose, .sleep)
         XCTAssertEqual(brain.state.x, 600, accuracy: 0.001)
-        // The live activity widens the notch to 560...952: he shuffles out of the way and keeps typing.
-        var wide = world(.windowed, .thinking)
+        // The notch widens to 560...952 and hides him completely: he pops out at the nearer side.
+        var wide = world(.windowed, .sleeping)
         wide.notch = 560...952
         run(&brain, wide, seconds: 0.1)
-        XCTAssertEqual(brain.state.pose, .type)
+        XCTAssertEqual(brain.state.pose, .sleep)
         XCTAssertLessThanOrEqual(brain.state.x, 560 - brain.halfWidth)
     }
 
