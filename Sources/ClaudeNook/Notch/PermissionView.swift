@@ -94,14 +94,14 @@ struct PermissionView: View {
                     .help("Let Claude Code ask in its own window instead")
                 Spacer(minLength: 8)
                 Button("Deny") { answer(pending, .deny) }
-                    .buttonStyle(PillButtonStyle(primary: false))
+                    .buttonStyle(DecisionButtonStyle(primary: false))
                 if info.hasAlwaysOption {
                     Button("Always allow") { answer(pending, .allowAlways) }
-                        .buttonStyle(PillButtonStyle(primary: false))
+                        .buttonStyle(DecisionButtonStyle(primary: false))
                         .help("Allow, and add the rule Claude Code suggested so it doesn't ask again")
                 }
                 Button("Allow") { answer(pending, .allow) }
-                    .buttonStyle(PillButtonStyle(primary: true))
+                    .buttonStyle(DecisionButtonStyle(primary: true))
             }
         }
         .padding(.horizontal, 14)
@@ -129,7 +129,7 @@ struct PermissionView: View {
 }
 
 /// "Deny" / "Always allow" (dark) and "Allow" (orange) pills.
-private struct PillButtonStyle: ButtonStyle {
+private struct DecisionButtonStyle: ButtonStyle {
     let primary: Bool
 
     func makeBody(configuration: Configuration) -> some View {
