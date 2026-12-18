@@ -57,3 +57,15 @@ sleep 2
 screencapture -x dist/screens/8-needs-permission.png
 pkill -x ClaudeNook || true
 ls -la dist/screens
+
+# The artifact host may not be reachable from every machine that reads these runs, so also put the
+# top strip of each screenshot (where everything happens) into the log as base64.
+for f in dist/screens/*.png; do
+  W=$(sips -g pixelWidth "$f" | awk '/pixelWidth/ {print $2}')
+  H=$(sips -g pixelHeight "$f" | awk '/pixelHeight/ {print $2}')
+  CROP_H=$(( H < 460 ? H : 460 ))
+  sips -c "$CROP_H" "$W" --cropOffset 0 0 "$f" --out "/tmp/top.png" >/dev/null
+  echo "=====BEGIN $(basename "$f")====="
+  base64 -i /tmp/top.png | fold -w 1000
+  echo "=====END $(basename "$f")====="
+done
