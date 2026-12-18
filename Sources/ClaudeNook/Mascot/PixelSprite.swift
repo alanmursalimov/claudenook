@@ -94,7 +94,7 @@ enum PixelSprite {
 
     private enum EyeState { case open, closed }
     private enum Arms { case down, wave, typing, pump, climb }
-    private enum Legs { case stand, stride, leap, tucked, none }
+    private enum Legs { case stand, stride, leap, tucked, grip, gripOpen, none }
 
     private static func legs(_ legs: Legs, into px: inout [Pixel]) {
         switch legs {
@@ -112,6 +112,14 @@ enum PixelSprite {
             for col in [0, 12] { px.append(Pixel(x: col, y: 7, ink: .body)) }
         case .tucked:
             for col in [3, 4, 8, 9] { px.append(Pixel(x: col, y: 6, ink: .body)) }
+        case .grip:
+            // Hanging: all four legs meet at the thread (col 6, the anchor) like a triangle.
+            for col in [3, 4, 8, 9] { px.append(Pixel(x: col, y: 6, ink: .body)) }
+            for col in [5, 6, 7] { px.append(Pixel(x: col, y: 7, ink: .body)) }
+        case .gripOpen:
+            // Climbing: one pair reaches up the thread while the other lets go a little.
+            for col in [2, 4, 8, 10] { px.append(Pixel(x: col, y: 6, ink: .body)) }
+            for col in [5, 6, 7] { px.append(Pixel(x: col, y: 7, ink: .body)) }
         case .none:
             break
         }
@@ -269,13 +277,13 @@ enum PixelSprite {
             px += board
         case .hangDrop, .hang:
             body(drop: 0, look: 0, eyes: eyes, arms: .down, frame: 0, into: &px)
-            legs(.stand, into: &px)
+            legs(.grip, into: &px)
         case .hangClimb:
             body(drop: 0, look: 0, eyes: .open, arms: .climb, frame: fast, into: &px)
-            legs(fast % 2 == 0 ? .stand : .stride, into: &px)
+            legs(fast % 2 == 0 ? .grip : .gripOpen, into: &px)
         case .hangSleep:
             body(drop: 0, look: 0, eyes: .closed, arms: .down, frame: 0, into: &px)
-            legs(.stand, into: &px)
+            legs(.grip, into: &px)
         }
         return px
     }

@@ -55,6 +55,11 @@ sleep 1
 sleep 3
 screencapture -x dist/screens/4-box-open.png
 
+# Click the month in the calendar card: the month/year picker.
+/tmp/mouse $((MID - 250)) 55 click
+sleep 1
+screencapture -x dist/screens/4b-month-picker.png
+
 # A small window at the top left: he walks on it and takes the hoverboard elsewhere.
 /tmp/mouse 50 600
 osascript -e 'tell application "TextEdit" to activate' \

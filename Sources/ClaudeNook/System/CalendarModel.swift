@@ -25,7 +25,7 @@ final class CalendarModel: ObservableObject {
         let color: Color
     }
 
-    /// The whole current week, both sources, sorted by start.
+    /// The displayed week (normally this one), both sources, sorted by start.
     @Published private(set) var weekEvents: [Event] = []
     /// Not ended yet, today and tomorrow: today's first (all-day before timed), then tomorrow's.
     @Published private(set) var events: [Event] = []
@@ -101,6 +101,28 @@ final class CalendarModel: ObservableObject {
         return DateInterval(start: start, end: end)
     }
 
+    /// The week the Box shows (swipe or pick a month to change it).
+    @Published private(set) var displayedWeek = CalendarModel.currentWeek()
+
+    var isShowingCurrentWeek: Bool { displayedWeek.start == Self.currentWeek().start }
+
+    /// Shows the week that contains `day`.
+    func showWeek(containing day: Date) {
+        let week = Self.currentWeek(day)
+        guard week.start != displayedWeek.start else { return }
+        displayedWeek = week
+        reload(googleMaxAge: 120)
+    }
+
+    func shiftWeek(by weeks: Int) {
+        let day = Calendar.current.date(byAdding: .day, value: 7 * weeks, to: displayedWeek.start) ?? displayedWeek.start
+        showWeek(containing: day)
+    }
+
+    func resetToCurrentWeek() {
+        showWeek(containing: Date())
+    }
+
     func requestAccess() {
         Task { @MainActor in
             _ = try? await store.requestFullAccessToEvents()
@@ -120,7 +142,7 @@ final class CalendarModel: ObservableObject {
     /// Refetches everything off the main thread. Google is asked again when its data is older than `googleMaxAge`.
     func reload(googleMaxAge: TimeInterval = 60) {
         refreshStatus()
-        let week = Self.currentWeek()
+        let week = displayedWeek
 
         if canReadEvents {
             eventKitGeneration += 1
@@ -169,13 +191,18 @@ final class CalendarModel: ObservableObject {
             }
             return
         }
-        let week = Self.currentWeek()
+        let week = displayedWeek
         if let fetched = googleFetched, fetched.week == week.start, Date().timeIntervalSince(fetched.at) < maxAge { return }
         guard !googleLoading else { return }
         googleLoading = true
         google.fetchEvents(in: week) { [weak self] found in
             guard let self else { return }
             self.googleLoading = false
+            // You moved to another week while this was loading: fetch that one instead.
+            guard week.start == self.displayedWeek.start else {
+                self.reloadGoogle(maxAge: 0)
+                return
+            }
             guard let found else { return } // keep what we had; Settings shows the error
             self.googleFetched = (Date(), week.start)
             self.googleEvents = self.google.isConnected ? found : []
@@ -195,6 +222,8 @@ final class CalendarModel: ObservableObject {
         }
         let merged = chosen.sorted(by: CalendarModel.weekOrder)
         if merged != weekEvents { weekEvents = merged }
+        // Today and tomorrow (the notch peek) only come from the current week's data.
+        guard isShowingCurrentWeek else { return }
 
         let cal = Calendar.current
         let now = Date()

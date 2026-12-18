@@ -211,7 +211,10 @@ private struct AttachMenu: View {
                 .background(Circle().fill(hovering ? ClaudeTheme.cardHigh : Color.clear))
                 .contentShape(Circle())
         }
-        .menuStyle(.borderlessButton)
+        // .button + .plain draws the label exactly as built; .borderlessButton adds its own
+        // insets and pushed the plus below the send button.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Share your screen, attach files or use a skill")

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import NookCore
@@ -34,7 +35,10 @@ struct BoxView: View {
             model.stats.start()
             model.calendar.reload()
         }
-        .onDisappear { model.stats.stop() }
+        .onDisappear {
+            model.stats.stop()
+            model.calendar.resetToCurrentWeek()
+        }
     }
 
     private func loadURLs(_ providers: [NSItemProvider], completion: @escaping ([URL]) -> Void) {
@@ -92,6 +96,105 @@ private struct CalendarSourceToggle: View {
     }
 }
 
+/// Turns trackpad scroll events into "one week forward/back": about 50 pt sideways per gesture,
+/// one step per gesture. Momentum scrolling and mostly vertical scrolls are ignored.
+private final class SwipeTracker {
+    private var travel: CGFloat = 0
+    private var fired = false
+
+    /// +1 (next week), -1 (previous week) or nil.
+    func feed(_ event: NSEvent) -> Int? {
+        guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return nil }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            travel = 0
+            fired = false
+        }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            travel = 0
+            fired = false
+            return nil
+        }
+        guard !fired, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { return nil }
+        // Follow the fingers: natural scrolling already reports finger direction.
+        travel += event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX
+        guard abs(travel) >= 50 else { return nil }
+        fired = true
+        // Fingers to the left bring in the next week, like turning a page.
+        return travel < 0 ? 1 : -1
+    }
+}
+
+/// Year with arrows and a grid of months; picking one jumps there.
+private struct MonthPicker: View {
+    let selected: Date
+    let pick: (Date) -> Void
+    @State private var year: Int
+
+    init(selected: Date, pick: @escaping (Date) -> Void) {
+        self.selected = selected
+        self.pick = pick
+        _year = State(initialValue: Calendar.current.component(.year, from: selected))
+    }
+
+    var body: some View {
+        let cal = Calendar.current
+        let now = Date()
+        let thisYear = cal.component(.year, from: now)
+        let thisMonth = cal.component(.month, from: now)
+        let selectedYear = cal.component(.year, from: selected)
+        let selectedMonth = cal.component(.month, from: selected)
+        let names = cal.shortMonthSymbols
+
+        VStack(spacing: 7) {
+            HStack {
+                arrow("chevron.left") { year -= 1 }
+                Spacer()
+                Text(String(year))
+                    .font(ClaudeTheme.serif(13, weight: .medium))
+                    .foregroundStyle(ClaudeTheme.cream)
+                Spacer()
+                arrow("chevron.right") { year += 1 }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 5) {
+                ForEach(1...12, id: \.self) { month in
+                    let isSelected = year == selectedYear && month == selectedMonth
+                    let isNow = year == thisYear && month == thisMonth
+                    Button {
+                        let first = cal.date(from: DateComponents(year: year, month: month, day: 1)) ?? now
+                        pick(isNow ? now : first)
+                    } label: {
+                        Text(names[month - 1])
+                            .font(ClaudeTheme.sans(10.5, weight: isSelected ? .bold : .medium))
+                            .foregroundStyle(isSelected ? ClaudeTheme.ink : ClaudeTheme.cream)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? ClaudeTheme.orange : ClaudeTheme.cardHigh))
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(isNow && !isSelected ? ClaudeTheme.orange : .clear, lineWidth: 1))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func arrow(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(ClaudeTheme.secondary)
+                .frame(width: 20, height: 18)
+                .background(RoundedRectangle(cornerRadius: 5).fill(ClaudeTheme.cardHigh))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// Week strip on top; below it events of the chosen day and reminders. Hovering one of them for a moment
 /// lets it take over the card (the other shrinks to its title); leaving the card splits them again.
 private struct CalendarCard: View {
@@ -102,6 +205,11 @@ private struct CalendarCard: View {
     @State private var hoverTarget: CalendarSection?
     @State private var hoverWork: DispatchWorkItem?
     @State private var resetWork: DispatchWorkItem?
+    @State private var pickingMonth = false
+    /// Which way the last week change went, for the slide animation.
+    @State private var swipeForward = true
+    @State private var scrollMonitor: Any?
+    @State private var swipe = SwipeTracker()
 
     init(calendar: CalendarModel) {
         _calendar = ObservedObject(wrappedValue: calendar)
@@ -109,26 +217,39 @@ private struct CalendarCard: View {
     }
 
     var body: some View {
-        let week = CalendarModel.currentWeek()
+        let week = calendar.displayedWeek
         Card(padding: 10) {
             VStack(alignment: .leading, spacing: 6) {
                 header
-                WeekStrip(week: week, selected: $selectedDay, busyDays: busyDays(in: week))
-                if showEvents || showReminders {
-                    sections
+                if pickingMonth {
+                    MonthPicker(selected: selectedDay) { day in pick(day) }
+                        .transition(.opacity)
                 } else {
-                    connectPrompt
+                    WeekStrip(week: week, selected: $selectedDay, busyDays: busyDays(in: week))
+                        .id(week.start)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: swipeForward ? .trailing : .leading).combined(with: .opacity),
+                            removal: .move(edge: swipeForward ? .leading : .trailing).combined(with: .opacity)))
+                    if showEvents || showReminders {
+                        sections
+                    } else {
+                        connectPrompt
+                    }
                 }
             }
+            .clipped()
         }
         .onHover { inside in
             if inside {
                 resetWork?.cancel()
                 resetWork = nil
+                startSwipeMonitor()
             } else {
                 scheduleReset()
+                stopSwipeMonitor()
             }
         }
+        .onDisappear { stopSwipeMonitor() }
         .onChange(of: selectedDay) { _, _ in
             if expanded == .reminders { setExpanded(nil) }
         }
@@ -138,14 +259,68 @@ private struct CalendarCard: View {
     private var showReminders: Bool { calendar.canReadReminders }
     private var isTodaySelected: Bool { Calendar.current.isDateInToday(selectedDay) }
 
+    // MARK: Weeks and months
+
+    /// Moves `weeks` weeks; the selected day keeps its weekday.
+    private func shift(_ weeks: Int) {
+        let cal = Calendar.current
+        let day = cal.date(byAdding: .day, value: 7 * weeks, to: selectedDay) ?? selectedDay
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            swipeForward = weeks > 0
+            selectedDay = day
+            calendar.shiftWeek(by: weeks)
+        }
+    }
+
+    private func pick(_ day: Date) {
+        let cal = Calendar.current
+        withAnimation(.easeOut(duration: 0.18)) {
+            swipeForward = day >= selectedDay
+            selectedDay = cal.startOfDay(for: day)
+            calendar.showWeek(containing: day)
+            pickingMonth = false
+        }
+    }
+
+    /// Two-finger swipes on the trackpad flip weeks while the pointer is over the card.
+    private func startSwipeMonitor() {
+        guard scrollMonitor == nil else { return }
+        let tracker = swipe
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            if let weeks = tracker.feed(event) {
+                DispatchQueue.main.async { shift(weeks) }
+            }
+            return event
+        }
+    }
+
+    private func stopSwipeMonitor() {
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
+    }
+
     // MARK: Header
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(selectedDay.formatted(.dateTime.month(.wide).day()))
-                .font(ClaudeTheme.serif(14, weight: .medium))
-                .foregroundStyle(ClaudeTheme.cream)
-            if !calendar.canSwitchSource {
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) { pickingMonth.toggle() }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(pickingMonth
+                         ? selectedDay.formatted(.dateTime.month(.wide).year())
+                         : selectedDay.formatted(.dateTime.month(.wide).day()))
+                        .font(ClaudeTheme.serif(14, weight: .medium))
+                        .foregroundStyle(ClaudeTheme.cream)
+                    Image(systemName: pickingMonth ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(ClaudeTheme.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Pick a month and year")
+            if !calendar.canSwitchSource && !pickingMonth {
                 Text(selectedDay.formatted(.dateTime.weekday(.wide)))
                     .font(ClaudeTheme.serif(12))
                     .foregroundStyle(ClaudeTheme.tertiary)
@@ -154,9 +329,9 @@ private struct CalendarCard: View {
             if calendar.canSwitchSource {
                 CalendarSourceToggle(filter: $calendar.sourceFilter)
             }
-            if !isTodaySelected {
+            if !isTodaySelected || !calendar.isShowingCurrentWeek {
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) { selectedDay = Calendar.current.startOfDay(for: Date()) }
+                    pick(Date())
                 } label: {
                     Text("Today")
                         .font(ClaudeTheme.sans(9.5, weight: .semibold))
