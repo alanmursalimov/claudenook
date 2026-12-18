@@ -1,0 +1,307 @@
+import AppKit
+import SwiftUI
+import NookCore
+
+enum SettingsKey {
+    static let mode = "nookMode"
+    static let model = "modelId"
+    static let claudePath = "claudePath"
+    static let hookPort = "hookPort"
+    static let sleepAfter = "sleepAfter"
+    static let mascotEnabled = "mascotEnabled"
+    static let mascotSize = "mascotSize"
+    static let desktopWatcher = "desktopWatcher"
+
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [
+            mode: NookMode.claude.rawValue,
+            hookPort: 47823,
+            sleepAfter: 45.0,
+            mascotEnabled: true,
+            mascotSize: 2.0,
+            desktopWatcher: false,
+        ])
+    }
+}
+
+enum NookMode: String, CaseIterable {
+    case claude, box
+}
+
+struct HUDEvent: Equatable {
+    enum Kind { case volume, brightness }
+    var kind: Kind
+    var value: Float
+    var muted = false
+    var id = UUID()
+}
+
+/// What the closed notch shows, most important first.
+enum CollapsedContent: Equatable {
+    case none
+    case hud(HUDEvent)
+    case charging
+    case activity
+}
+
+/// Everything the app knows, in one place.
+final class AppModel: ObservableObject {
+    static let shared = AppModel()
+
+    @Published var mode: NookMode {
+        didSet { UserDefaults.standard.set(mode.rawValue, forKey: SettingsKey.mode) }
+    }
+    @Published private(set) var activity: Activity = .idle
+    @Published private(set) var activityDetail: String?
+    @Published private(set) var busySince: Date?
+    @Published private(set) var sessions: [SessionInfo] = []
+    @Published private(set) var hud: HUDEvent?
+    @Published private(set) var charging = false
+    @Published private(set) var focus = FocusTimer()
+    @Published private(set) var hooksInstalled = false
+
+    let chat = ChatModel()
+    let stats = SystemStatsMonitor()
+    let battery = BatteryMonitor()
+    let calendar = CalendarModel()
+    let mascot = MascotController()
+    private(set) var notch: NotchController!
+
+    private var tracker = ActivityTracker()
+    private let hookServer = HookServer()
+    private let desktopWatcher = ClaudeDesktopWatcher()
+    private let volume = VolumeMonitor()
+    private let brightness = BrightnessMonitor()
+    private var tickTimer: Timer?
+    private var hudClear: DispatchWorkItem?
+    private var chargingClear: DispatchWorkItem?
+    private var defaultsObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
+    private var appliedPort = 0
+
+    private init() {
+        SettingsKey.registerDefaults()
+        mode = NookMode(rawValue: UserDefaults.standard.string(forKey: SettingsKey.mode) ?? "") ?? .claude
+    }
+
+    var hookPort: Int { UserDefaults.standard.integer(forKey: SettingsKey.hookPort) }
+
+    func start() {
+        let chatRoot = ClaudeCLIClient.chatDirectory.deletingLastPathComponent().path
+        tracker.ignoredCwdPrefixes = [chatRoot, (chatRoot as NSString).resolvingSymlinksInPath]
+
+        notch = NotchController(model: self)
+
+        chat.onBusyChanged = { [weak self] busy, label in
+            guard let self else { return }
+            self.tracker.setBusy(.notchChat, busy, detail: label, at: Date())
+            self.refresh()
+        }
+
+        hookServer.onEvent = { [weak self] event in
+            guard let self else { return }
+            self.tracker.apply(event, at: Date())
+            self.refresh()
+        }
+
+        desktopWatcher.onChange = { [weak self] busy in
+            guard let self else { return }
+            self.tracker.setBusy(.desktopApp, busy, detail: "Claude app", at: Date())
+            self.refresh()
+        }
+
+        battery.onPluggedIn = { [weak self] in self?.flashCharging() }
+        battery.start()
+
+        volume.onChange = { [weak self] value, muted in
+            self?.showHUD(HUDEvent(kind: .volume, value: value, muted: muted))
+        }
+        volume.start()
+        brightness.onChange = { [weak self] value in
+            self?.showHUD(HUDEvent(kind: .brightness, value: value))
+        }
+        brightness.start(displayID: NotchGeometry.detect().displayID)
+
+        mascot.activityProvider = { [weak self] in self?.activity ?? .idle }
+
+        applySettings()
+        hooksInstalled = HookInstaller.isInstalled()
+
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        tickTimer = timer
+
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.applySettings() }
+
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let geometry = NotchGeometry.detect()
+            self.notch.relayout(geometry)
+            self.mascot.relayout(geometry)
+        }
+    }
+
+    // MARK: Settings
+
+    func applySettings() {
+        let defaults = UserDefaults.standard
+        tracker.sleepAfter = max(5, defaults.double(forKey: SettingsKey.sleepAfter))
+
+        let size = CGFloat(defaults.double(forKey: SettingsKey.mascotSize))
+        if mascot.pixel != size { mascot.pixel = min(4, max(1, size)) }
+        if defaults.bool(forKey: SettingsKey.mascotEnabled) {
+            if !mascot.isRunning { mascot.start() }
+        } else if mascot.isRunning {
+            mascot.stop()
+        }
+
+        if defaults.bool(forKey: SettingsKey.desktopWatcher) {
+            desktopWatcher.start()
+        } else {
+            desktopWatcher.stop()
+        }
+
+        let port = hookPort
+        if port != appliedPort, port > 0, port < 65_536 {
+            appliedPort = port
+            hookServer.start(port: UInt16(port))
+        }
+    }
+
+    var hookServerError: String? { hookServer.lastError }
+
+    func installHooks() {
+        HookInstaller.install(port: hookPort)
+        hooksInstalled = HookInstaller.isInstalled()
+    }
+
+    func uninstallHooks() {
+        HookInstaller.uninstall()
+        hooksInstalled = HookInstaller.isInstalled()
+    }
+
+    func recheckHooks() {
+        hooksInstalled = HookInstaller.isInstalled()
+    }
+
+    // MARK: Live state
+
+    private var tickCount = 0
+
+    private func tick() {
+        tickCount += 1
+        let now = Date()
+        if tickCount % 40 == 0 { tracker.prune(at: now) }
+        if focus.phase != .off {
+            var timer = focus
+            if timer.tick(at: now) {
+                focus = timer
+                applyFocusPhase()
+            } else if tickCount % 4 == 0 {
+                objectWillChange.send() // countdown text
+            }
+        }
+        refresh()
+    }
+
+    private func refresh() {
+        let now = Date()
+        let newActivity = tracker.activity(at: now)
+        let newDetail = tracker.detail(at: now)
+        let newSince = tracker.busySince(at: now)
+        let newSessions = tracker.sortedSessions()
+        if newActivity != activity { activity = newActivity }
+        if newDetail != activityDetail { activityDetail = newDetail }
+        if newSince != busySince { busySince = newSince }
+        if newSessions != sessions { sessions = newSessions }
+    }
+
+    var collapsed: CollapsedContent {
+        if let hud { return .hud(hud) }
+        if charging { return .charging }
+        if activity == .thinking || activity == .waiting { return .activity }
+        return .none
+    }
+
+    private func showHUD(_ event: HUDEvent) {
+        hud = event
+        hudClear?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.hud = nil }
+        hudClear = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+    }
+
+    private func flashCharging() {
+        charging = true
+        tracker.poke(at: Date())
+        chargingClear?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.charging = false }
+        chargingClear = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
+    }
+
+    // MARK: Focus timer
+
+    func toggleFocus() {
+        if focus.phase == .off {
+            focus.start(at: Date())
+        } else {
+            focus.stop()
+        }
+        applyFocusPhase()
+    }
+
+    private func applyFocusPhase() {
+        let now = Date()
+        switch focus.phase {
+        case .off:
+            tracker.setBusy(.focusTimer, false, at: now)
+            tracker.forceSleep = false
+        case .focus:
+            tracker.forceSleep = false
+            tracker.setBusy(.focusTimer, true, detail: "Focus", at: now)
+        case .rest:
+            tracker.setBusy(.focusTimer, false, at: now)
+            tracker.forceSleep = true
+            NSSound(named: "Glass")?.play()
+        }
+        refresh()
+    }
+
+    // MARK: Actions
+
+    func askAboutClipboard() {
+        guard var text = NSPasteboard.general.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        if text.count > 6000 { text = String(text.prefix(6000)) + "\n…" }
+        mode = .claude
+        chat.prefill("Can you help me with this?\n\n\(text)")
+        notch.open(focusInput: true)
+    }
+
+    func airDrop(_ urls: [URL]) {
+        guard !urls.isEmpty, let service = NSSharingService(named: .sendViaAirDrop) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        if service.canPerform(withItems: urls) {
+            service.perform(withItems: urls)
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    func pickFilesForAirDrop() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "AirDrop"
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK { airDrop(panel.urls) }
+    }
+}

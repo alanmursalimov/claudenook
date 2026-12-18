@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>ClaudeNook</string>
+    <key>CFBundleDisplayName</key>
+    <string>ClaudeNook</string>
+    <key>CFBundleIdentifier</key>
+    <string>app.claudenook.ClaudeNook</string>
+    <key>CFBundleExecutable</key>
+    <string>ClaudeNook</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>__VERSION__</string>
+    <key>CFBundleVersion</key>
+    <string>__BUILD__</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>ClaudeNook shows today's events in the notch.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>ClaudeNook shows today's events in the notch.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>ClaudeNook shows your open reminders in the notch and lets you tick them off.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>ClaudeNook shows your open reminders in the notch and lets you tick them off.</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>A personal notch app. Not affiliated with Anthropic.</string>
+</dict>
+</plist>
