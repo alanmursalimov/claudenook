@@ -48,6 +48,7 @@ struct ChatView: View {
             Spacer(minLength: 0)
             switch model.chatKind {
             case .code:
+                EffortPicker(selection: $chat.effort, modelId: chat.modelId)
                 ModelPicker(selection: $chat.modelId)
             case .web:
                 WebChatButtons(web: .shared)
@@ -543,6 +544,47 @@ struct ModelPicker: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Choose a model")
+    }
+}
+
+/// Reasoning effort for the Code chat, styled like the model menu. Only levels the model takes.
+struct EffortPicker: View {
+    @Binding var selection: String
+    let modelId: String
+
+    var body: some View {
+        let levels = ChatEffort.levels(for: modelId)
+        if !levels.isEmpty {
+            Menu {
+                ForEach([""] + levels, id: \.self) { level in
+                    Button {
+                        selection = level
+                    } label: {
+                        let title = level.isEmpty ? "Default · the model decides" : ChatEffort.name(level)
+                        if level == ChatEffort.valid(selection, for: modelId) {
+                            Label(title, systemImage: "checkmark")
+                        } else {
+                            Text(title)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "gauge.with.dots.needle.50percent").font(.system(size: 9, weight: .semibold))
+                    Text(ChatEffort.name(ChatEffort.valid(selection, for: modelId)))
+                        .font(ClaudeTheme.sans(11, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
+                }
+                .foregroundStyle(ClaudeTheme.secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(ClaudeTheme.cardHigh))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Reasoning effort: higher thinks longer")
+        }
     }
 }
 

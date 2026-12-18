@@ -42,6 +42,14 @@ screencapture -x dist/screens/3-chat-open.png
 sleep 1.5
 screencapture -x dist/screens/3b-plus-menu.png
 
+# The effort menu, left of the model menu in the chat header (about 47 pt from the top, the
+# header's right end is 218 pt right of the middle). First a click in the empty chat closes the + menu.
+/tmp/mouse "$MID" 160 click
+sleep 1
+/tmp/mouse $((MID + 98)) 47 click
+sleep 1.5
+screencapture -x dist/screens/3c-effort-menu.png
+
 defaults write app.claudenook.ClaudeNook nookMode box
 # A menu may still be open, which would hold up a polite quit.
 pkill -x ClaudeNook

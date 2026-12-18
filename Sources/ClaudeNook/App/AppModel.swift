@@ -19,6 +19,8 @@ enum SettingsKey {
     static let showMenuBarIcon = "showMenuBarIcon"
     /// Which calendars the Box shows: "all", "apple" or "google".
     static let calendarSource = "calendarSource"
+    /// Code chat reasoning effort: "" (Default), "low", "medium", "high", "xhigh" or "max".
+    static let chatEffort = "chatEffort"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -32,6 +34,7 @@ enum SettingsKey {
             mascotRoam: 300.0,
             showMenuBarIcon: true,
             calendarSource: "all",
+            chatEffort: "",
         ])
     }
 }
@@ -70,6 +73,8 @@ struct PendingPermission: Identifiable {
     let info: PermissionRequestInfo
     let respond: (PermissionDecision) -> Void
     let receivedAt: Date
+    /// Asked by the notch's own Code chat, which has no terminal to fall back to.
+    var fromNotchChat = false
 }
 
 /// Everything the app knows, in one place.
@@ -268,22 +273,23 @@ final class AppModel: ObservableObject {
 
     private func receivePermission(_ id: UUID, _ info: PermissionRequestInfo,
                                    _ respond: @escaping (PermissionDecision) -> Void) {
-        // The notch chat's own CLI runs stay as they are, and some tools need Claude Code's own UI.
+        // The notch chat's own CLI runs have no terminal: they're answered here or denied.
         let fromNotchChat = info.cwd.map { cwd in
             tracker.ignoredCwdPrefixes.contains { !$0.isEmpty && cwd.hasPrefix($0) }
         } ?? false
-        if fromNotchChat || info.prefersTerminal {
-            respond(.passToTerminal)
+        if info.prefersTerminal {
+            respond(fromNotchChat ? .deny : .passToTerminal)
             return
         }
         if permissions.isEmpty { permissionShownAt = Date() }
-        permissions.append(PendingPermission(id: id, info: info, respond: respond, receivedAt: Date()))
+        permissions.append(PendingPermission(id: id, info: info, respond: respond, receivedAt: Date(),
+                                             fromNotchChat: fromNotchChat))
         tracker.apply(HookEvent(kind: .permissionRequest(nil), sessionId: info.sessionId, cwd: info.cwd), at: Date())
         refresh()
         notch.showPermissions()
         DispatchQueue.main.asyncAfter(deadline: .now() + permissionTimeout) { [weak self] in
-            // Nobody answered: let Claude Code ask in the terminal instead.
-            self?.answerPermission(id, .passToTerminal, force: true)
+            // Nobody answered: let Claude Code ask in the terminal instead (the notch chat has none).
+            self?.answerPermission(id, fromNotchChat ? .deny : .passToTerminal, force: true)
         }
     }
 

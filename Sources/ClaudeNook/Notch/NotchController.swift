@@ -94,6 +94,8 @@ final class NotchController {
     private var mouseTimer: Timer?
     private var hoverStart: Date?
     private var lastInside = Date()
+    /// The notch showed the Code chat when a permission request came in.
+    private var returnToChat = false
     private var lastDrag = Date.distantPast
     private var wasPressed = false
     private var dragCountAtPress = 0
@@ -225,12 +227,24 @@ final class NotchController {
 
     /// A permission request arrived: open right away, no hover needed.
     func showPermissions() {
+        // Asked while you were in the Code chat: go back to it afterwards instead of closing.
+        if model.permissions.count == 1 && state.isOpen && model.mode == .claude && model.chatKind == .code {
+            returnToChat = true
+        }
         open()
     }
 
     /// The last permission request was answered: close, unless you're using the notch.
     func permissionsFinished() {
+        let backToChat = returnToChat
+        returnToChat = false
         guard state.isOpen else { return }
+        if backToChat {
+            if model.mode == .claude && model.chatKind == .code {
+                open(focusInput: true)
+                return
+            }
+        }
         lastInside = Date()
         let inside = openRect().insetBy(dx: -14, dy: -14).contains(NSEvent.mouseLocation)
         if !inside && !state.inputFocused { close() }

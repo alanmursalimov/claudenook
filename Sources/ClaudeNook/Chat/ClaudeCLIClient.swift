@@ -6,10 +6,12 @@ import NookCore
 final class ClaudeCLIClient {
     static let systemPrompt = """
     You are Claude, answering inside ClaudeNook, a small chat window that drops down from the Mac's notch. \
-    The window is narrow, so keep answers short and skimmable unless asked for more. You can't browse \
-    the user's files from here. Files the user attaches (screenshots, images, documents) are saved in \
-    ./attachments (or listed by absolute path) and listed in their message: read them with the Read tool \
-    (images included) before answering.
+    The window is narrow, so keep answers short and skimmable unless asked for more. You have your usual \
+    tools (reading and writing files, running commands and so on). Tool calls that need permission are \
+    shown to the user in the notch to approve or deny, so just make the call: don't ask first in text, and \
+    if one is denied, say so briefly and carry on. Files the user attaches (screenshots, images, documents) \
+    are saved in ./attachments (or listed by absolute path) and listed in their message: read them with the \
+    Read tool (images included) before answering.
     """
 
     /// Folder the CLI runs in: empty, so no project files or CLAUDE.md get pulled in.
@@ -27,7 +29,9 @@ final class ClaudeCLIClient {
     private let lock = NSLock()
 
     /// - Parameter extraDirectories: folders of attached files outside the chat folder, so Read may open them.
-    init(prompt: String, model: String, resume sessionId: String?, customPath: String?,
+    /// - Parameter effort: "low" … "max", or "" to let the model decide.
+    /// - Parameter hookPort: ClaudeNook's hook server, which shows the run's permission prompts in the notch.
+    init(prompt: String, model: String, effort: String, hookPort: Int, resume sessionId: String?, customPath: String?,
          extraDirectories: [String] = []) {
         self.prompt = prompt
         var claudeArgs = ["--print"]
@@ -38,9 +42,11 @@ final class ClaudeCLIClient {
             "--output-format", "stream-json",
             "--verbose",
             "--include-partial-messages",
-            "--disallowedTools", "Bash,Edit,Write,MultiEdit,NotebookEdit",
             "--append-system-prompt", Self.systemPrompt,
         ]
+        // `--print` can't prompt, so without a PermissionRequest hook every risky tool call is denied.
+        if hookPort > 0 { claudeArgs += ["--settings", ChatSettings.json(port: hookPort)] }
+        if !effort.isEmpty { claudeArgs += ["--effort", effort] }
         if let sessionId { claudeArgs += ["--resume", sessionId] }
         Self.configureStatic(process, arguments: claudeArgs, customPath: customPath)
         process.currentDirectoryURL = Self.chatDirectory

@@ -10,7 +10,7 @@ struct PermissionView: View {
     var body: some View {
         if let pending = model.permissions.first {
             VStack(alignment: .leading, spacing: 0) {
-                header(pending.info)
+                header(pending)
                 content(pending)
                     .id(pending.id)
                     .transition(.opacity)
@@ -20,7 +20,7 @@ struct PermissionView: View {
     }
 
     /// Spark and "Claude Code" left of the camera, project and queue right of it.
-    private func header(_ info: PermissionRequestInfo) -> some View {
+    private func header(_ pending: PendingPermission) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 5) {
                 SparkShape().fill(ClaudeTheme.orange).frame(width: 11, height: 11)
@@ -32,7 +32,7 @@ struct PermissionView: View {
             .fixedSize()
             Spacer(minLength: notchSize.width + 12)
             HStack(spacing: 6) {
-                Text(info.projectName)
+                Text(pending.fromNotchChat ? "Notch chat" : pending.info.projectName)
                     .font(ClaudeTheme.sans(10.5, weight: .medium))
                     .foregroundStyle(ClaudeTheme.secondary)
                     .lineLimit(1)
@@ -89,9 +89,11 @@ struct PermissionView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 6) {
-                Button("Answer in terminal") { answer(pending, .passToTerminal) }
-                    .buttonStyle(TextLinkStyle())
-                    .help("Let Claude Code ask in its own window instead")
+                if !pending.fromNotchChat {
+                    Button("Answer in terminal") { answer(pending, .passToTerminal) }
+                        .buttonStyle(TextLinkStyle())
+                        .help("Let Claude Code ask in its own window instead")
+                }
                 Spacer(minLength: 8)
                 Button("Deny") { answer(pending, .deny) }
                     .buttonStyle(DecisionButtonStyle(primary: false))

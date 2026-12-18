@@ -226,3 +226,37 @@ final class PermissionRoutingTests: XCTestCase {
         XCTAssertEqual(tracker.activity(at: t0 + 4), .idle)
     }
 }
+
+final class ChatSettingsTests: XCTestCase {
+    func testSettingsJSONHoldsThePermissionHook() throws {
+        let text = ChatSettings.json(port: 47823)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let hooks = try XCTUnwrap(object["hooks"] as? [String: Any])
+        XCTAssertEqual(Array(hooks.keys), ["PermissionRequest"])
+        let groups = try XCTUnwrap(hooks["PermissionRequest"] as? [[String: Any]])
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0]["matcher"] as? String, "*")
+        let handlers = try XCTUnwrap(groups[0]["hooks"] as? [[String: Any]])
+        XCTAssertEqual(handlers.count, 1)
+        XCTAssertEqual(handlers[0]["type"] as? String, "command")
+        XCTAssertEqual(handlers[0]["command"] as? String, HookSettingsMerger.permissionCommand(port: 47823))
+        XCTAssertEqual(handlers[0]["timeout"] as? Int, HookSettingsMerger.permissionTimeout)
+        // Same handler as the installer adds, so Claude Code runs it only once.
+        let installed = HookSettingsMerger.install(into: [:], port: 47823).settings
+        let installedGroups = (installed["hooks"] as? [String: Any])?["PermissionRequest"] as? [[String: Any]]
+        XCTAssertEqual((installedGroups?[0]["hooks"] as? [[String: Any]])?[0]["command"] as? String,
+                       handlers[0]["command"] as? String)
+    }
+
+    func testEffortLevels() {
+        XCTAssertEqual(ChatEffort.levels(for: "claude-opus-5-5"), ["low", "medium", "high", "xhigh", "max"])
+        XCTAssertEqual(ChatEffort.levels(for: "claude-sonnet-4-6"), ["low", "medium", "high", "max"])
+        XCTAssertEqual(ChatEffort.levels(for: "something-else"), [])
+        XCTAssertEqual(ChatEffort.valid("xhigh", for: "claude-fable-5-2"), "xhigh")
+        XCTAssertEqual(ChatEffort.valid("xhigh", for: "claude-opus-4-6"), "")
+        XCTAssertEqual(ChatEffort.valid("bogus", for: "claude-opus-5-5"), "")
+        XCTAssertEqual(ChatEffort.name(""), "Default")
+        XCTAssertEqual(ChatEffort.name("xhigh"), "Extra high")
+        XCTAssertEqual(ChatEffort.name("max"), "Max")
+    }
+}

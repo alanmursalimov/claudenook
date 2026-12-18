@@ -22,7 +22,16 @@ final class ChatModel: ObservableObject {
     @Published private(set) var phase: String?
     @Published private(set) var scrollToken = 0
     @Published var modelId: String {
-        didSet { UserDefaults.standard.set(modelId, forKey: SettingsKey.model) }
+        didSet {
+            UserDefaults.standard.set(modelId, forKey: SettingsKey.model)
+            // A level the new model doesn't take falls back to Default.
+            let valid = ChatEffort.valid(effort, for: modelId)
+            if valid != effort { effort = valid }
+        }
+    }
+    /// Reasoning effort, "" = Default (the model decides).
+    @Published var effort: String {
+        didSet { UserDefaults.standard.set(effort, forKey: SettingsKey.chatEffort) }
     }
 
     /// (busy, label) whenever a reply starts or ends.
@@ -35,7 +44,9 @@ final class ChatModel: ObservableObject {
     private var cancelled = false
 
     init() {
-        modelId = UserDefaults.standard.string(forKey: SettingsKey.model) ?? ClaudeModel.defaultID
+        let modelId = UserDefaults.standard.string(forKey: SettingsKey.model) ?? ClaudeModel.defaultID
+        self.modelId = modelId
+        effort = ChatEffort.valid(UserDefaults.standard.string(forKey: SettingsKey.chatEffort) ?? "", for: modelId)
     }
 
     var model: ClaudeModel { ClaudeModel.named(modelId) }
@@ -59,7 +70,9 @@ final class ChatModel: ObservableObject {
         let outside = attachments.map(\.url).filter { !Attachments.isInChatDirectory($0) }
         let extraDirectories = Array(Set(outside.map { $0.deletingLastPathComponent().path })).sorted()
         let client = ClaudeCLIClient(prompt: Self.prompt(text: text, attachments: attachments),
-                                     model: modelId, resume: sessionId,
+                                     model: modelId, effort: ChatEffort.valid(effort, for: modelId),
+                                     hookPort: UserDefaults.standard.integer(forKey: SettingsKey.hookPort),
+                                     resume: sessionId,
                                      customPath: UserDefaults.standard.string(forKey: SettingsKey.claudePath),
                                      extraDirectories: extraDirectories)
         self.client = client
