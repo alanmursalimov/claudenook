@@ -94,6 +94,8 @@ public struct ActivityTracker: Sendable {
             mark(source, .thinking, detail: "Compacting", at: now)
         case .permissionRequest:
             mark(source, .waiting, detail: "Needs permission", at: now)
+        case .permissionAnswered(let tool):
+            mark(source, .thinking, detail: tool, at: now)
         case .sessionEnd:
             entries[source] = nil
             sessions[event.sessionId] = nil

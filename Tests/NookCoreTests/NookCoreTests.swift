@@ -260,7 +260,7 @@ final class HookSettingsTests: XCTestCase {
             "hooks": ["Stop": [["hooks": [["type": "command", "command": "say done"]]]]],
         ]
         let first = HookSettingsMerger.install(into: existing, port: 47823)
-        XCTAssertEqual(first.added.count, HookSettingsMerger.events.count)
+        XCTAssertEqual(first.added.count, HookSettingsMerger.events.count + 1, "events + PermissionRequest")
         XCTAssertTrue(HookSettingsMerger.isInstalled(first.settings))
         XCTAssertEqual(first.settings["model"] as? String, "opus")
 
@@ -272,7 +272,7 @@ final class HookSettingsTests: XCTestCase {
         XCTAssertEqual(pre?.first?["matcher"] as? String, "*")
 
         let removed = HookSettingsMerger.uninstall(from: second.settings)
-        XCTAssertEqual(removed.removed, HookSettingsMerger.events.count)
+        XCTAssertEqual(removed.removed, HookSettingsMerger.events.count + 1)
         XCTAssertFalse(HookSettingsMerger.isInstalled(removed.settings))
         let hooks = removed.settings["hooks"] as? [String: Any]
         XCTAssertEqual(hooks?.keys.sorted(), ["Stop"])

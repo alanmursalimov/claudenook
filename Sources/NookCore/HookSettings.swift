@@ -24,6 +24,16 @@ public enum HookSettingsMerger {
             + "http://127.0.0.1:\(port)/hook >/dev/null 2>&1 || true \(marker)"
     }
 
+    /// Approve / deny in the notch: this hook waits for your answer and prints it for Claude Code.
+    public static let permissionEvent = "PermissionRequest"
+    /// Seconds Claude Code waits for the permission hook (curl itself gives up a little earlier).
+    public static let permissionTimeout = 600
+
+    public static func permissionCommand(port: Int) -> String {
+        "curl -s -m 590 -X POST -H 'Content-Type: application/json' --data-binary @- "
+            + "http://127.0.0.1:\(port)/permission 2>/dev/null || true \(marker)"
+    }
+
     public static func isInstalled(_ settings: [String: Any]) -> Bool {
         guard let hooks = settings["hooks"] as? [String: Any] else { return false }
         return hooks.values.contains { value in
@@ -46,8 +56,32 @@ public enum HookSettingsMerger {
             hooks[name] = list
             added.append(name)
         }
+        var permission = groups(hooks[permissionEvent])
+        permission.append([
+            "matcher": "*",
+            "hooks": [["type": "command", "command": permissionCommand(port: port),
+                       "timeout": permissionTimeout] as [String: Any]],
+        ])
+        hooks[permissionEvent] = permission
+        added.append(permissionEvent)
         result["hooks"] = hooks
         return (result, added)
+    }
+
+    /// Installed, and with every hook this version adds (so older installs can offer "Update").
+    /// With a port, the commands must also point at that port.
+    public static func isCurrent(_ settings: [String: Any], port: Int? = nil) -> Bool {
+        guard isInstalled(settings), let hooks = settings["hooks"] as? [String: Any] else { return false }
+        func has(_ event: String, _ matches: (String) -> Bool) -> Bool {
+            groups(hooks[event]).contains { group in commands(group).contains { $0.contains(marker) && matches($0) } }
+        }
+        let permissionOK = has(permissionEvent) { command in
+            if let port { return command == permissionCommand(port: port) }
+            return command.contains("/permission")
+        }
+        guard permissionOK else { return false }
+        guard let port else { return true }
+        return events.allSatisfy { event in has(event.name) { $0 == command(port: port) } }
     }
 
     /// Returns the new settings and how many hook commands were removed.

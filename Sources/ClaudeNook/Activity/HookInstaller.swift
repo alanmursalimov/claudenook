@@ -25,6 +25,11 @@ enum HookInstaller {
         (try? readSettings()).map(HookSettingsMerger.isInstalled) ?? false
     }
 
+    /// Installed with every hook this version adds, pointing at `port`.
+    static func isCurrent(port: Int) -> Bool {
+        (try? readSettings()).map { HookSettingsMerger.isCurrent($0, port: port) } ?? false
+    }
+
     @discardableResult
     static func install(port: Int) -> Bool {
         do {
@@ -38,8 +43,10 @@ enum HookInstaller {
             \(result.added.joined(separator: ", "))
 
             Each hook only sends the event to ClaudeNook on this Mac (127.0.0.1:\(port)) and does nothing \
-            if ClaudeNook isn't running. Your other settings and hooks stay as they are. A backup is saved \
-            next to the file first. Running Claude Code sessions pick this up when they restart.
+            if ClaudeNook isn't running. The PermissionRequest hook waits for you to approve or deny in the \
+            notch (Claude Code asks as usual if ClaudeNook isn't running). Your other settings and hooks \
+            stay as they are. A backup is saved next to the file first. Running Claude Code sessions pick \
+            this up when they restart.
             """
             alert.addButton(withTitle: "Add Hooks")
             alert.addButton(withTitle: "Cancel")

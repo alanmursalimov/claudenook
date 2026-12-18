@@ -91,15 +91,23 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Claude Code hooks") {
                     HStack {
-                        Text(model.hooksInstalled ? "Installed" : "Not installed")
-                            .foregroundStyle(model.hooksInstalled ? .green : .secondary)
+                        Text(model.hooksInstalled ? (model.hooksNeedUpdate ? "Outdated" : "Installed") : "Not installed")
+                            .foregroundStyle(model.hooksInstalled ? (model.hooksNeedUpdate ? Color.orange : Color.green) : Color.secondary)
                         if model.hooksInstalled {
                             Button("Remove") { model.uninstallHooks() }
-                            Button("Reinstall") { model.installHooks() }
+                            if model.hooksNeedUpdate {
+                                Button("Update…") { model.installHooks() }
+                            } else {
+                                Button("Reinstall") { model.installHooks() }
+                            }
                         } else {
                             Button("Install…") { model.installHooks() }
                         }
                     }
+                }
+                if model.hooksNeedUpdate {
+                    Text("Update adds approve / deny for Claude Code's permission requests in the notch.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 LabeledContent("Local port") {
                     TextField("", value: $hookPort, format: .number.grouping(.never))
@@ -127,7 +135,7 @@ struct SettingsView: View {
             } header: {
                 Text("Live activity")
             } footer: {
-                Text("Hooks tell ClaudeNook when Claude Code starts thinking, runs a tool, needs permission or finishes. If you change the port, reinstall the hooks.")
+                Text("Hooks tell ClaudeNook when Claude Code starts thinking, runs a tool or finishes, and let you approve or deny its permission requests right in the notch. If you change the port, reinstall the hooks.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

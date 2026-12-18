@@ -76,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        model.recheckHooks()
 
         let state = NSMenuItem(title: statusLine, action: nil, keyEquivalent: "")
         state.isEnabled = false
@@ -92,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item(model.focus.phase == .off ? "Start Focus Timer" : "Stop Focus Timer", #selector(toggleFocus)))
         if !model.hooksInstalled {
             menu.addItem(item("Install Claude Code Hooks…", #selector(installHooks)))
+        } else if model.hooksNeedUpdate {
+            menu.addItem(item("Update Claude Code Hooks…", #selector(installHooks)))
         }
         menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(openSettings), key: ","))

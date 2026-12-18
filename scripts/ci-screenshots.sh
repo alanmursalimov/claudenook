@@ -78,6 +78,11 @@ screencapture -x dist/screens/7-working.png
 curl -s -m 2 -X POST --data '{"hook_event_name":"Notification","session_id":"ci","cwd":"/tmp/demo","message":"Claude needs your permission to use Bash"}' http://127.0.0.1:47823/hook
 sleep 2
 screencapture -x dist/screens/8-needs-permission.png
+
+# A permission request through the hook endpoint: the notch opens with Deny / Allow.
+curl -s -m 20 -X POST --data '{"hook_event_name":"PermissionRequest","session_id":"ci","cwd":"/tmp/demo","tool_name":"Bash","tool_input":{"command":"rm -rf build && swift build -c release","description":"Clean and rebuild"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"swift build:*"}],"behavior":"allow","destination":"localSettings"}]}' http://127.0.0.1:47823/permission > /tmp/permission-answer.txt &
+sleep 3
+screencapture -x dist/screens/9-permission.png
 pkill -x ClaudeNook || true
 ls -la dist/screens
 

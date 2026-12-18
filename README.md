@@ -25,6 +25,11 @@ when Claude works and sleeps when nothing is going on.
 and a timer, or "Needs you" when Claude Code is waiting for permission. Volume and brightness changes show
 a small bar, and plugging in the charger shows your battery level.
 
+**Permission requests**: when Claude Code (in the terminal or in the Claude desktop app's Code tab) asks
+to run a tool, the notch opens by itself and shows what it wants to do, with **Deny**, **Always allow**
+(when Claude Code suggests a rule) and **Allow**, or "Answer in terminal" to answer there instead.
+Unanswered requests go back to the terminal after 5 minutes. Needs the hooks (below).
+
 **Little Claude** roams along the top of the screen:
 
 | Where you are | Awake | Working | Asleep |
@@ -48,7 +53,8 @@ You need macOS 14 or later. A MacBook with a notch is best; other Macs get a vir
 4. Settings opens on first launch. Press **Test** next to "claude command" to check that it's found.
 5. To make little Claude react to Claude Code, press **Install…** next to "Claude Code hooks". This
    adds a small hook to `~/.claude/settings.json` after showing you what it adds, and keeps a backup.
-   Restart running Claude Code sessions afterwards.
+   Restart running Claude Code sessions afterwards. If Settings says "Outdated", press **Update…** to
+   get approve / deny in the notch.
 
 Optional:
 
@@ -85,7 +91,9 @@ development, `swift run ClaudeNook` works too (it shows a Dock icon then).
 1. Hover the notch: the chat opens. Switch to Box and back.
 2. Send a message with each model.
 3. With hooks installed, run `claude` and ask it something: Claude types in the notch and on screen.
-   When it asks for permission, the notch shows "Needs you" and he waves with a "!".
+   When it asks for permission, the notch opens with Allow / Deny and he waves with a "!". Try Allow,
+   Deny, Always allow and "Answer in terminal", and Ctrl-C in the terminal while the notch asks (the
+   request disappears).
 4. Show the desktop, use a normal window, then a fullscreen app: hoverboard or spider, menu-bar walk,
    black-strip walk.
 5. Wait about 45 seconds: he falls asleep.

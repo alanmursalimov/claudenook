@@ -43,10 +43,18 @@ public struct HTTPRequest: Equatable, Sendable {
         return .complete(HTTPRequest(method: String(requestLine[0]), path: String(requestLine[1]), body: Data(body)))
     }
 
+    /// The path without a query string, e.g. "/permission".
+    public var route: String {
+        path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? path
+    }
+
     public static func response(status: Int = 200, text: String = "") -> Data {
+        response(status: status, contentType: "text/plain", body: Data(text.utf8))
+    }
+
+    public static func response(status: Int = 200, contentType: String, body: Data) -> Data {
         let reason = status == 200 ? "OK" : (status == 404 ? "Not Found" : "Bad Request")
-        let body = Data(text.utf8)
-        let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: text/plain\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         return Data(head.utf8) + body
     }
 }

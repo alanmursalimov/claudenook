@@ -8,6 +8,8 @@ public struct HookEvent: Equatable, Sendable {
         case toolStarted(String)
         case toolFinished(String)
         case permissionRequest(String?)
+        /// You allowed a tool in the notch: it runs now (its PreToolUse already counted it).
+        case permissionAnswered(String)
         case waitingForInput(String?)
         case stop
         case subagentStop

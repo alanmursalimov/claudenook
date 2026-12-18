@@ -56,6 +56,8 @@ enum NotchSizes {
     static let webChat = CGSize(width: 540, height: 500)
     static let box = CGSize(width: 640, height: 262)
     static let boxSessionsExtra: CGFloat = 34
+    /// A Claude Code permission request (approve / deny).
+    static let permission = CGSize(width: 460, height: 200)
     /// How far the live activity sticks out on each side of the notch.
     static let wing: CGFloat = 84
     /// The concave "ears" where the panel meets the top of the screen.
@@ -67,7 +69,8 @@ enum NotchSizes {
     static let peekBelow: CGFloat = 24
 
     /// Size of the open panel; shared by the controller and the view so they never disagree.
-    static func open(mode: NookMode, chatKind: ChatKind, hasSessions: Bool) -> CGSize {
+    static func open(mode: NookMode, chatKind: ChatKind, hasSessions: Bool, hasPermission: Bool = false) -> CGSize {
+        if hasPermission { return permission }
         switch mode {
         case .claude:
             return chatKind == .web ? webChat : chat
@@ -125,7 +128,8 @@ final class NotchController {
             guard let self else { return }
             let point = NSEvent.mouseLocation
             if self.state.isOpen {
-                if !self.openRect().contains(point) { self.close() }
+                // A permission request stays until you answer it.
+                if !self.openRect().contains(point) && self.model.permissions.isEmpty { self.close() }
             } else if self.state.peeking, !self.peekRect().contains(point) {
                 self.endPeek()
             }
@@ -143,7 +147,8 @@ final class NotchController {
 
     /// Size of the open panel for the current mode.
     var openSize: CGSize {
-        NotchSizes.open(mode: model.mode, chatKind: model.chatKind, hasSessions: !model.sessions.isEmpty)
+        NotchSizes.open(mode: model.mode, chatKind: model.chatKind, hasSessions: !model.sessions.isEmpty,
+                        hasPermission: !model.permissions.isEmpty)
     }
 
     func openRect() -> NSRect { topRect(openSize) }
@@ -203,7 +208,8 @@ final class NotchController {
 
     func close() {
         if state.peeking { endPeek() }
-        guard state.isOpen else { return }
+        // Pinned open while Claude Code waits for an answer.
+        guard state.isOpen, model.permissions.isEmpty else { return }
         state.isOpen = false
         state.dragActive = false
         state.inputFocused = false
@@ -215,6 +221,19 @@ final class NotchController {
             panel.orderOut(nil)
             panel.orderFrontRegardless()
         }
+    }
+
+    /// A permission request arrived: open right away, no hover needed.
+    func showPermissions() {
+        open()
+    }
+
+    /// The last permission request was answered: close, unless you're using the notch.
+    func permissionsFinished() {
+        guard state.isOpen else { return }
+        lastInside = Date()
+        let inside = openRect().insetBy(dx: -14, dy: -14).contains(NSEvent.mouseLocation)
+        if !inside && !state.inputFocused { close() }
     }
 
     func toggle() {
@@ -289,6 +308,7 @@ final class NotchController {
         if state.dragActive != dragOver { state.dragActive = dragOver }
         let recentDrag = now.timeIntervalSince(lastDrag) < dragLeaveDelay
         let pinned = state.inputFocused || (model.mode == .claude && model.chat.isStreaming) || dragging || recentDrag
+            || !model.permissions.isEmpty
         let delay = state.openedByDrag ? dragLeaveDelay : leaveDelay
         if !inside && !pinned && now.timeIntervalSince(lastInside) > delay {
             close()

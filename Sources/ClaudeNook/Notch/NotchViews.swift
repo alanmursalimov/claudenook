@@ -36,7 +36,8 @@ struct NotchRootView: View {
     private var notchSize: CGSize { state.geometry.notchRect.size }
 
     private var openSize: CGSize {
-        NotchSizes.open(mode: model.mode, chatKind: model.chatKind, hasSessions: !model.sessions.isEmpty)
+        NotchSizes.open(mode: model.mode, chatKind: model.chatKind, hasSessions: !model.sessions.isEmpty,
+                        hasPermission: !model.permissions.isEmpty)
     }
 
     private var shapeSize: CGSize {
@@ -72,7 +73,12 @@ struct NotchRootView: View {
                 .offset(x: shapeOffset)
                 .opacity(showShape ? 1 : 0)
 
-            if state.isOpen {
+            if state.isOpen && !model.permissions.isEmpty {
+                PermissionView(model: model, notchSize: notchSize)
+                    .frame(width: openSize.width - NotchSizes.ear * 2, height: openSize.height)
+                    .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.06)),
+                                            removal: .opacity.animation(.easeIn(duration: 0.08))))
+            } else if state.isOpen {
                 ExpandedNotch(model: model, chat: chat, state: state, notchSize: notchSize)
                     .frame(width: openSize.width - NotchSizes.ear * 2, height: openSize.height)
                     .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.06)),
@@ -98,6 +104,7 @@ struct NotchRootView: View {
         .animation(.spring(response: 0.34, dampingFraction: 0.82), value: model.chatKind)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: model.collapsed)
         .animation(.spring(response: 0.34, dampingFraction: 0.82), value: model.sessions.isEmpty)
+        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: model.permissions.isEmpty)
         .preferredColorScheme(.dark)
     }
 }

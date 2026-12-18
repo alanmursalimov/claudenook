@@ -64,6 +64,14 @@ enum CollapsedContent: Equatable {
     case activity
 }
 
+/// A Claude Code tool call waiting for approve / deny in the notch.
+struct PendingPermission: Identifiable {
+    let id: UUID
+    let info: PermissionRequestInfo
+    let respond: (PermissionDecision) -> Void
+    let receivedAt: Date
+}
+
 /// Everything the app knows, in one place.
 final class AppModel: ObservableObject {
     static let shared = AppModel()
@@ -79,6 +87,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var charging = false
     @Published private(set) var focus = FocusTimer()
     @Published private(set) var hooksInstalled = false
+    /// Hooks from an older version (no approve / deny in the notch) or for another port.
+    @Published private(set) var hooksNeedUpdate = false
+    /// Permission requests from Claude Code, oldest first. The notch shows the first one.
+    @Published private(set) var permissions: [PendingPermission] = []
     @Published var chatKind: ChatKind {
         didSet { UserDefaults.standard.set(chatKind.rawValue, forKey: SettingsKey.chatKind) }
     }
@@ -103,6 +115,10 @@ final class AppModel: ObservableObject {
     private var defaultsObserver: NSObjectProtocol?
     private var screenObserver: NSObjectProtocol?
     private var appliedPort = 0
+    /// When the first permission request became the one on screen (guards against double clicks).
+    private var permissionShownAt = Date.distantPast
+    /// Unanswered requests go back to the terminal after this long (the hook gives up at 10 min).
+    private let permissionTimeout: TimeInterval = 300
 
     private init() {
         SettingsKey.registerDefaults()
@@ -147,6 +163,15 @@ final class AppModel: ObservableObject {
             self.refresh()
         }
 
+        hookServer.onPermission = { [weak self] id, info, respond in
+            guard let self else {
+                respond(.passToTerminal)
+                return
+            }
+            self.receivePermission(id, info, respond)
+        }
+        hookServer.onPermissionGone = { [weak self] id in self?.removePermission(id) }
+
         desktopWatcher.onChange = { [weak self] busy in
             guard let self else { return }
             self.tracker.setBusy(.desktopApp, busy, detail: "Claude app", at: Date())
@@ -173,7 +198,7 @@ final class AppModel: ObservableObject {
         }
 
         applySettings()
-        hooksInstalled = HookInstaller.isInstalled()
+        recheckHooks()
 
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
@@ -224,16 +249,73 @@ final class AppModel: ObservableObject {
 
     func installHooks() {
         HookInstaller.install(port: hookPort)
-        hooksInstalled = HookInstaller.isInstalled()
+        recheckHooks()
     }
 
     func uninstallHooks() {
         HookInstaller.uninstall()
-        hooksInstalled = HookInstaller.isInstalled()
+        recheckHooks()
     }
 
     func recheckHooks() {
-        hooksInstalled = HookInstaller.isInstalled()
+        let installed = HookInstaller.isInstalled()
+        let needsUpdate = installed && !HookInstaller.isCurrent(port: hookPort)
+        if installed != hooksInstalled { hooksInstalled = installed }
+        if needsUpdate != hooksNeedUpdate { hooksNeedUpdate = needsUpdate }
+    }
+
+    // MARK: Permission requests
+
+    private func receivePermission(_ id: UUID, _ info: PermissionRequestInfo,
+                                   _ respond: @escaping (PermissionDecision) -> Void) {
+        // The notch chat's own CLI runs stay as they are, and some tools need Claude Code's own UI.
+        let fromNotchChat = info.cwd.map { cwd in
+            tracker.ignoredCwdPrefixes.contains { !$0.isEmpty && cwd.hasPrefix($0) }
+        } ?? false
+        if fromNotchChat || info.prefersTerminal {
+            respond(.passToTerminal)
+            return
+        }
+        if permissions.isEmpty { permissionShownAt = Date() }
+        permissions.append(PendingPermission(id: id, info: info, respond: respond, receivedAt: Date()))
+        tracker.apply(HookEvent(kind: .permissionRequest(nil), sessionId: info.sessionId, cwd: info.cwd), at: Date())
+        refresh()
+        notch.showPermissions()
+        DispatchQueue.main.asyncAfter(deadline: .now() + permissionTimeout) { [weak self] in
+            // Nobody answered: let Claude Code ask in the terminal instead.
+            self?.answerPermission(id, .passToTerminal, force: true)
+        }
+    }
+
+    /// Answers a request from the notch. Ignores clicks that land right after a new request
+    /// slid under the cursor, so a double click can't approve the next one by accident.
+    func answerPermission(_ id: UUID, _ decision: PermissionDecision, force: Bool = false) {
+        guard let index = permissions.firstIndex(where: { $0.id == id }) else { return }
+        if !force && index == 0 && Date().timeIntervalSince(permissionShownAt) < 0.4 { return }
+        let pending = permissions.remove(at: index)
+        if index == 0 { permissionShownAt = Date() }
+        pending.respond(decision)
+
+        let info = pending.info
+        switch decision {
+        case .allow, .allowAlways:
+            tracker.apply(HookEvent(kind: .permissionAnswered(info.toolName), sessionId: info.sessionId, cwd: info.cwd), at: Date())
+        case .deny:
+            // The tool won't run (no PostToolUse), and Claude carries on with the refusal.
+            tracker.apply(HookEvent(kind: .toolFinished(info.toolName), sessionId: info.sessionId, cwd: info.cwd), at: Date())
+        case .passToTerminal:
+            break // Still waiting, now in the terminal.
+        }
+        refresh()
+        if permissions.isEmpty { notch.permissionsFinished() }
+    }
+
+    /// The hook went away by itself (stopped in the terminal, or answered there).
+    private func removePermission(_ id: UUID) {
+        guard let index = permissions.firstIndex(where: { $0.id == id }) else { return }
+        permissions.remove(at: index)
+        if index == 0 { permissionShownAt = Date() }
+        if permissions.isEmpty { notch.permissionsFinished() }
     }
 
     // MARK: Live state
