@@ -21,6 +21,8 @@ targets.append(.executableTarget(
         .linkedFramework("CoreAudio"),
         .linkedFramework("EventKit"),
         .linkedFramework("ServiceManagement"),
+        .linkedFramework("WebKit"),
+        .linkedFramework("Security"),
     ]
 ))
 products.append(.executable(name: "ClaudeNook", targets: ["ClaudeNook"]))

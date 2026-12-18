@@ -11,6 +11,11 @@ enum SettingsKey {
     static let mascotEnabled = "mascotEnabled"
     static let mascotSize = "mascotSize"
     static let desktopWatcher = "desktopWatcher"
+    /// "web" (claude.ai, your account) or "code" (Claude Code CLI).
+    static let chatKind = "chatKind"
+    static let googleClientID = "googleClientID"
+    /// How far little Claude wanders past the notch edges, in points.
+    static let mascotRoam = "mascotRoam"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -20,12 +25,22 @@ enum SettingsKey {
             mascotEnabled: true,
             mascotSize: 2.0,
             desktopWatcher: false,
+            chatKind: ChatKind.code.rawValue,
+            mascotRoam: 300.0,
         ])
     }
 }
 
 enum NookMode: String, CaseIterable {
     case claude, box
+}
+
+/// Which chat the Claude tab shows.
+enum ChatKind: String, CaseIterable {
+    /// claude.ai in a web view: your account, memories and projects.
+    case web
+    /// Claude Code CLI (`claude --print`).
+    case code
 }
 
 struct HUDEvent: Equatable {
@@ -59,6 +74,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var charging = false
     @Published private(set) var focus = FocusTimer()
     @Published private(set) var hooksInstalled = false
+    @Published var chatKind: ChatKind {
+        didSet { UserDefaults.standard.set(chatKind.rawValue, forKey: SettingsKey.chatKind) }
+    }
+    /// Last time you typed into either chat (little Claude watches).
+    @Published private(set) var lastTyping: Date?
 
     let chat = ChatModel()
     let stats = SystemStatsMonitor()
@@ -82,6 +102,24 @@ final class AppModel: ObservableObject {
     private init() {
         SettingsKey.registerDefaults()
         mode = NookMode(rawValue: UserDefaults.standard.string(forKey: SettingsKey.mode) ?? "") ?? .claude
+        chatKind = ChatKind(rawValue: UserDefaults.standard.string(forKey: SettingsKey.chatKind) ?? "") ?? .code
+    }
+
+    /// Call on every keystroke in a chat.
+    func noteTyping() {
+        lastTyping = Date()
+    }
+
+    /// claude.ai in the notch started or stopped answering.
+    func setWebChatBusy(_ busy: Bool) {
+        tracker.setBusy(.notchChat, busy, detail: "Claude", at: Date())
+        refresh()
+    }
+
+    /// True while you typed in the last ~1.5 s.
+    var isTyping: Bool {
+        guard let lastTyping else { return false }
+        return Date().timeIntervalSince(lastTyping) < 1.5
     }
 
     var hookPort: Int { UserDefaults.standard.integer(forKey: SettingsKey.hookPort) }
