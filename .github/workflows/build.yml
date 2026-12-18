@@ -34,3 +34,12 @@ jobs:
           name: ClaudeNook
           path: dist/ClaudeNook.zip
           if-no-files-found: error
+      - name: Screenshots
+        continue-on-error: true
+        run: scripts/ci-screenshots.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: dist/screens
+          if-no-files-found: ignore
