@@ -83,27 +83,42 @@ struct ChatView: View {
     }
 
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Ask Claude…", text: $chat.input, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(ClaudeTheme.sans(13))
-                .foregroundStyle(ClaudeTheme.cream)
-                .lineLimit(1...4)
-                .focused($inputFocused)
-                .onSubmit { chat.send() }
-                .padding(.vertical, 4)
-            Button {
-                chat.isStreaming ? chat.stop() : chat.send()
-            } label: {
-                Image(systemName: chat.isStreaming ? "stop.fill" : "arrow.up")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(ClaudeTheme.ink)
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(canSend || chat.isStreaming ? ClaudeTheme.orange : ClaudeTheme.cardHigh))
+        VStack(alignment: .leading, spacing: 4) {
+            if !chat.pendingAttachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(chat.pendingAttachments) { attachment in
+                            AttachmentChip(attachment: attachment) { chat.removeAttachment(attachment) }
+                        }
+                    }
+                    // Room for the remove buttons that stick out of the chips' corners.
+                    .padding(.top, 5)
+                    .padding(.trailing, 5)
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!canSend && !chat.isStreaming)
-            .help(chat.isStreaming ? "Stop" : "Send (Return)")
+            HStack(alignment: .bottom, spacing: 6) {
+                TextField("Ask Claude…", text: $chat.input, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(ClaudeTheme.sans(13))
+                    .foregroundStyle(ClaudeTheme.cream)
+                    .lineLimit(1...4)
+                    .focused($inputFocused)
+                    .onSubmit { chat.send() }
+                    .padding(.vertical, 4)
+                AttachMenu(chat: chat)
+                Button {
+                    chat.isStreaming ? chat.stop() : chat.send()
+                } label: {
+                    Image(systemName: chat.isStreaming ? "stop.fill" : "arrow.up")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(ClaudeTheme.ink)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(canSend || chat.isStreaming ? ClaudeTheme.orange : ClaudeTheme.cardHigh))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend && !chat.isStreaming)
+                .help(chat.isStreaming ? "Stop" : "Send (Return)")
+            }
         }
         .padding(.leading, 10)
         .padding(.trailing, 5)
@@ -116,7 +131,250 @@ struct ChatView: View {
     }
 
     private var canSend: Bool {
-        !chat.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !chat.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chat.pendingAttachments.isEmpty
+    }
+}
+
+/// The "+" next to the send button: screenshots, files, pasted images and skills.
+private struct AttachMenu: View {
+    /// Not observed: the menu doesn't need to redraw for every streamed word.
+    let chat: ChatModel
+    @State private var skills: [SkillCatalog.Entry] = []
+    @State private var canPasteImage = false
+    @State private var hovering = false
+
+    var body: some View {
+        let displays = ScreenCapture.displays()
+        Menu {
+            if displays.count > 1 {
+                Menu {
+                    ForEach(displays) { display in
+                        Button(display.name) {
+                            AttachmentActions.shareScreen(display: display.id, interactive: false, chat: chat)
+                        }
+                    }
+                } label: {
+                    Label("Share screen", systemImage: "display")
+                }
+            } else {
+                Button {
+                    AttachmentActions.shareScreen(display: displays.first?.id ?? 1, interactive: false, chat: chat)
+                } label: {
+                    Label("Share screen", systemImage: "display")
+                }
+            }
+            Button {
+                AttachmentActions.shareScreen(display: nil, interactive: true, chat: chat)
+            } label: {
+                Label("Select area…", systemImage: "rectangle.dashed")
+            }
+            Divider()
+            Button {
+                AttachmentActions.addFiles(chat: chat)
+            } label: {
+                Label("Add file…", systemImage: "paperclip")
+            }
+            Button {
+                AttachmentActions.pasteImage(chat: chat)
+            } label: {
+                Label("Paste image", systemImage: "doc.on.clipboard")
+            }
+            .disabled(!canPasteImage)
+            Divider()
+            Menu {
+                if skills.isEmpty {
+                    Button {} label: { Text(verbatim: "No skills found in ~/.claude") }
+                        .disabled(true)
+                } else {
+                    let userSkills = skills.filter { $0.kind == .skill }
+                    let commands = skills.filter { $0.kind == .command }
+                    ForEach(userSkills) { skill in
+                        Button(skill.name) { use(skill) }
+                            .help(skill.description)
+                    }
+                    if !userSkills.isEmpty && !commands.isEmpty {
+                        Divider()
+                    }
+                    ForEach(commands) { command in
+                        Button("/" + command.name) { use(command) }
+                            .help(command.description)
+                    }
+                }
+            } label: {
+                Label("Skills", systemImage: "sparkles")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(hovering ? ClaudeTheme.cream : ClaudeTheme.secondary)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(hovering ? ClaudeTheme.cardHigh : Color.clear))
+                .contentShape(Circle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Share your screen, attach files or use a skill")
+        .onHover { inside in
+            hovering = inside
+            // Before the click that opens the menu: fresh clipboard state and skills list.
+            if inside { refresh() }
+        }
+        .onAppear { refresh() }
+    }
+
+    private func refresh() {
+        let paste = Attachments.pasteboardHasImage
+        if paste != canPasteImage { canPasteImage = paste }
+        let fresh = SkillCatalog.load()
+        if fresh != skills { skills = fresh }
+    }
+
+    private func use(_ skill: SkillCatalog.Entry) {
+        chat.input = "Use the \"\(skill.name)\" skill: " + chat.input
+        AttachmentActions.reopenChat()
+    }
+}
+
+/// A pending attachment above the text field: thumbnail or file name, with a remove button.
+private struct AttachmentChip: View {
+    let attachment: Attachment
+    let onRemove: () -> Void
+
+    var body: some View {
+        content
+            .help(attachment.url.path)
+            .overlay(alignment: .topTrailing) {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 6.5, weight: .bold))
+                        .foregroundStyle(ClaudeTheme.cream)
+                        .frame(width: 14, height: 14)
+                        .background(Circle().fill(ClaudeTheme.ink))
+                        .overlay(Circle().stroke(ClaudeTheme.stroke))
+                }
+                .buttonStyle(.plain)
+                .offset(x: 5, y: -5)
+                .help("Remove")
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let thumbnail = attachment.thumbnail {
+            AttachmentThumbnail(image: thumbnail, height: 34)
+        } else {
+            HStack(spacing: 5) {
+                Image(systemName: attachment.isImage ? "photo" : "doc.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(ClaudeTheme.orangeSoft)
+                Text(attachment.name)
+                    .font(ClaudeTheme.sans(10.5))
+                    .foregroundStyle(ClaudeTheme.cream)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: 150)
+            .frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ClaudeTheme.cardHigh))
+        }
+    }
+}
+
+/// An image preview at a fixed height, its width following the picture (within limits).
+private struct AttachmentThumbnail: View {
+    let image: NSImage
+    let height: CGFloat
+
+    var body: some View {
+        let size = image.size
+        let aspect = size.height > 0 ? size.width / size.height : 1
+        Image(nsImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: min(max(height * aspect, height * 0.8), height * 2.2), height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(ClaudeTheme.stroke))
+    }
+}
+
+/// What went out with a message you sent: image previews in a row, other files by name.
+private struct SentAttachments: View {
+    let attachments: [Attachment]
+    private let maxImages = 4
+
+    var body: some View {
+        let images = attachments.filter { $0.thumbnail != nil }
+        let files = attachments.filter { $0.thumbnail == nil }
+        VStack(alignment: .trailing, spacing: 4) {
+            if !images.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(images.prefix(maxImages)) { attachment in
+                        if let thumbnail = attachment.thumbnail {
+                            AttachmentThumbnail(image: thumbnail, height: 48)
+                                .help(attachment.name)
+                                .onTapGesture { NSWorkspace.shared.open(attachment.url) }
+                        }
+                    }
+                    if images.count > maxImages {
+                        Text("+\(images.count - maxImages)")
+                            .font(ClaudeTheme.sans(10.5, weight: .semibold))
+                            .foregroundStyle(ClaudeTheme.secondary)
+                            .frame(width: 32, height: 48)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ClaudeTheme.cardHigh))
+                    }
+                }
+            }
+            ForEach(files) { attachment in
+                HStack(spacing: 5) {
+                    Image(systemName: attachment.isImage ? "photo" : "doc.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(ClaudeTheme.orangeSoft)
+                    Text(attachment.name)
+                        .font(ClaudeTheme.sans(10.5))
+                        .foregroundStyle(ClaudeTheme.cream)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ClaudeTheme.cardHigh))
+                .help(attachment.url.path)
+                .onTapGesture { NSWorkspace.shared.open(attachment.url) }
+            }
+        }
+    }
+}
+
+/// Always under a finished reply (never hover-only, so the text never shifts).
+private struct CopyReplyButton: View {
+    let text: String
+    @State private var copied = false
+    @State private var reset: DispatchWorkItem?
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = true
+            reset?.cancel()
+            let work = DispatchWorkItem { copied = false }
+            reset = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10, weight: copied ? .semibold : .regular))
+                if copied {
+                    Text("Copied").font(ClaudeTheme.sans(10))
+                }
+            }
+            .foregroundStyle(copied ? ClaudeTheme.secondary : ClaudeTheme.tertiary)
+            .frame(height: 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Copy")
     }
 }
 
@@ -174,7 +432,44 @@ private struct WebChatButtons: View {
                 HeaderIconButton(systemImage: "arrow.clockwise", help: "Reload") { web.reload() }
             }
             HeaderIconButton(systemImage: "safari", help: "Open in browser") { web.openInBrowser() }
+            WebScreenShareButton()
         }
+    }
+}
+
+/// Screenshot of a display, pasted into claude.ai's message box.
+private struct WebScreenShareButton: View {
+    @State private var hovering = false
+
+    var body: some View {
+        let displays = ScreenCapture.displays()
+        if displays.count > 1 {
+            Menu {
+                ForEach(displays) { display in
+                    Button(display.name) { AttachmentActions.shareScreenToWeb(display: display.id) }
+                }
+            } label: {
+                icon
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .onHover { hovering = $0 }
+            .help("Share screen: paste a screenshot into the chat")
+        } else {
+            HeaderIconButton(systemImage: "rectangle.dashed.badge.record",
+                             help: "Share screen: paste a screenshot into the chat") {
+                AttachmentActions.shareScreenToWeb(display: displays.first?.id ?? 1)
+            }
+        }
+    }
+
+    private var icon: some View {
+        Image(systemName: "rectangle.dashed.badge.record")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(hovering ? ClaudeTheme.cream : ClaudeTheme.secondary)
+            .frame(width: 22, height: 20)
+            .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? ClaudeTheme.cardHigh : .clear))
     }
 }
 
@@ -251,20 +546,26 @@ struct ModelPicker: View {
 private struct MessageRow: View {
     let message: ChatModel.Message
     let phase: String?
-    @State private var hovering = false
 
     var body: some View {
         switch message.role {
         case .user:
             HStack {
                 Spacer(minLength: 40)
-                Text(message.text)
-                    .font(ClaudeTheme.sans(12.5))
-                    .foregroundStyle(ClaudeTheme.cream)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(ClaudeTheme.cardHigh))
+                VStack(alignment: .trailing, spacing: 5) {
+                    if !message.attachments.isEmpty {
+                        SentAttachments(attachments: message.attachments)
+                    }
+                    if !message.text.isEmpty {
+                        Text(message.text)
+                            .font(ClaudeTheme.sans(12.5))
+                            .foregroundStyle(ClaudeTheme.cream)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(ClaudeTheme.cardHigh))
+                    }
+                }
             }
         case .assistant:
             HStack(alignment: .top, spacing: 8) {
@@ -288,22 +589,13 @@ private struct MessageRow: View {
                         if message.streaming, let phase {
                             Text(phase).font(ClaudeTheme.sans(10.5)).foregroundStyle(ClaudeTheme.tertiary)
                         }
+                        if !message.streaming && !message.text.isEmpty {
+                            CopyReplyButton(text: message.text)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
-                if hovering && !message.streaming && !message.text.isEmpty {
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(message.text, forType: .string)
-                    } label: {
-                        Image(systemName: "doc.on.doc").font(.system(size: 10))
-                            .foregroundStyle(ClaudeTheme.tertiary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Copy")
-                }
             }
-            .onHover { hovering = $0 }
             .contextMenu {
                 Button("Copy") {
                     NSPasteboard.general.clearContents()

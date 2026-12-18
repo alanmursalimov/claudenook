@@ -190,7 +190,7 @@ public struct MascotBrain: Sendable {
     /// Seconds to get on or off the hoverboard.
     public var boardDuration = 0.7
     /// Gap between the notch and the spot where he works and watches the chat.
-    public var spotGap = 8.0
+    public var spotGap = 26.0
     /// How far from the spot counts as being there.
     public var spotTolerance = 14.0
 

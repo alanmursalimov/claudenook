@@ -33,6 +33,30 @@ final class CalendarModel: ObservableObject {
     @Published private(set) var eventAccess = EKEventStore.authorizationStatus(for: .event)
     @Published private(set) var reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
 
+    enum SourceFilter: String, CaseIterable {
+        case all, apple, google
+
+        var title: String {
+            switch self {
+            case .all: return "All"
+            case .apple: return "Apple"
+            case .google: return "Google"
+            }
+        }
+    }
+
+    /// Which calendars the card shows; only matters when both kinds are connected.
+    @Published var sourceFilter: SourceFilter = SourceFilter(
+        rawValue: UserDefaults.standard.string(forKey: SettingsKey.calendarSource) ?? "") ?? .all {
+        didSet {
+            UserDefaults.standard.set(sourceFilter.rawValue, forKey: SettingsKey.calendarSource)
+            publishEvents()
+        }
+    }
+
+    /// Both Mac calendars and Google are connected, so switching makes sense.
+    var canSwitchSource: Bool { canReadEvents && google.isConnected }
+
     let google = GoogleCalendar()
 
     private let store = EKEventStore()
@@ -163,8 +187,13 @@ final class CalendarModel: ObservableObject {
         // A Google account added to macOS Calendar shows up in both; keep the EventKit copy.
         let key = { (event: Event) in "\(event.title)|\(event.start.timeIntervalSince1970)|\(event.end.timeIntervalSince1970)" }
         let eventKitKeys = Set(eventKitEvents.map(key))
-        let merged = (eventKitEvents + googleEvents.filter { !eventKitKeys.contains(key($0)) })
-            .sorted(by: CalendarModel.weekOrder)
+        let chosen: [Event]
+        switch canSwitchSource ? sourceFilter : .all {
+        case .apple: chosen = eventKitEvents
+        case .google: chosen = googleEvents
+        case .all: chosen = eventKitEvents + googleEvents.filter { !eventKitKeys.contains(key($0)) }
+        }
+        let merged = chosen.sorted(by: CalendarModel.weekOrder)
         if merged != weekEvents { weekEvents = merged }
 
         let cal = Calendar.current

@@ -16,6 +16,9 @@ enum SettingsKey {
     static let googleClientID = "googleClientID"
     /// How far little Claude wanders past the notch edges, in points.
     static let mascotRoam = "mascotRoam"
+    static let showMenuBarIcon = "showMenuBarIcon"
+    /// Which calendars the Box shows: "all", "apple" or "google".
+    static let calendarSource = "calendarSource"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -27,6 +30,8 @@ enum SettingsKey {
             desktopWatcher: false,
             chatKind: ChatKind.code.rawValue,
             mascotRoam: 300.0,
+            showMenuBarIcon: true,
+            calendarSource: "all",
         ])
     }
 }
@@ -294,7 +299,8 @@ final class AppModel: ObservableObject {
     var collapsed: CollapsedContent {
         if let hud { return .hud(hud) }
         if charging { return .charging }
-        if activity == .thinking || activity == .waiting { return .activity }
+        // With little Claude on screen, he is the live activity: the notch keeps its shape.
+        if (activity == .thinking || activity == .waiting) && !mascot.isRunning { return .activity }
         return .none
     }
 

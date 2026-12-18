@@ -99,6 +99,25 @@ final class WebChatController: NSObject, ObservableObject {
         window.makeFirstResponder(view)
     }
 
+    /// Pastes the clipboard (a screenshot) into claude.ai's message box. Best effort: it relies on
+    /// the page's composer being a contenteditable / textarea that takes pasted images.
+    func pasteIntoComposer() {
+        focus()
+        let webView = view
+        let script = #"""
+        (function () {
+          var box = document.querySelector('div[contenteditable="true"]') || document.querySelector('textarea');
+          if (box) { box.focus(); return true; }
+          return false;
+        })();
+        """#
+        webView.evaluateJavaScript(script) { _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                _ = NSApp.sendAction(#selector(NSText.paste(_:)), to: webView, from: webView)
+            }
+        }
+    }
+
     private func clicked(_ event: NSEvent) {
         let webView = view
         guard let window = webView.window, event.window === window, !webView.isHiddenOrHasHiddenAncestor,

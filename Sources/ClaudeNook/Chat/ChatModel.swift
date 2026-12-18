@@ -10,10 +10,13 @@ final class ChatModel: ObservableObject {
         var text: String
         var streaming = false
         var model: String?
+        var attachments: [Attachment] = []
     }
 
     @Published private(set) var messages: [Message] = []
     @Published var input = ""
+    /// Screenshots and files waiting to go out with the next message.
+    @Published private(set) var pendingAttachments: [Attachment] = []
     @Published private(set) var isStreaming = false
     /// "Thinking…", "Searching the web…" while a reply is on its way.
     @Published private(set) var phase: String?
@@ -39,9 +42,11 @@ final class ChatModel: ObservableObject {
 
     func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isStreaming else { return }
+        let attachments = pendingAttachments
+        guard !text.isEmpty || !attachments.isEmpty, !isStreaming else { return }
         input = ""
-        messages.append(Message(role: .user, text: text))
+        pendingAttachments = []
+        messages.append(Message(role: .user, text: text, attachments: attachments))
         messages.append(Message(role: .assistant, text: "", streaming: true, model: model.short))
         isStreaming = true
         gotDeltas = false
@@ -51,8 +56,12 @@ final class ChatModel: ObservableObject {
         scrollToken += 1
         onBusyChanged?(true, model.short)
 
-        let client = ClaudeCLIClient(prompt: text, model: modelId, resume: sessionId,
-                                     customPath: UserDefaults.standard.string(forKey: SettingsKey.claudePath))
+        let outside = attachments.map(\.url).filter { !Attachments.isInChatDirectory($0) }
+        let extraDirectories = Array(Set(outside.map { $0.deletingLastPathComponent().path })).sorted()
+        let client = ClaudeCLIClient(prompt: Self.prompt(text: text, attachments: attachments),
+                                     model: modelId, resume: sessionId,
+                                     customPath: UserDefaults.standard.string(forKey: SettingsKey.claudePath),
+                                     extraDirectories: extraDirectories)
         self.client = client
         do {
             try client.start(
@@ -80,6 +89,36 @@ final class ChatModel: ObservableObject {
     /// Puts text into the input field (used by "Ask about clipboard").
     func prefill(_ text: String) {
         input = text
+    }
+
+    func addAttachment(_ attachment: Attachment) {
+        guard !pendingAttachments.contains(where: { $0.url == attachment.url }) else { return }
+        pendingAttachments.append(attachment)
+    }
+
+    func removeAttachment(_ attachment: Attachment) {
+        pendingAttachments.removeAll { $0.id == attachment.id }
+        Attachments.deleteCopy(attachment.url)
+    }
+
+    /// Shows a problem in the conversation (e.g. a screenshot that couldn't be taken).
+    func showError(_ text: String) {
+        let error = Message(role: .error, text: text)
+        if isStreaming, let last = messages.indices.last, messages[last].role == .assistant {
+            // The streaming reply has to stay last (deltas go to the last message).
+            messages.insert(error, at: last)
+        } else {
+            messages.append(error)
+        }
+        scrollToken += 1
+    }
+
+    /// What the CLI gets: the text plus where the attached files are.
+    static func prompt(text: String, attachments: [Attachment]) -> String {
+        guard !attachments.isEmpty else { return text }
+        let body = text.isEmpty ? "Take a look at the attached file(s)." : text
+        let list = attachments.map { "- " + Attachments.promptPath(for: $0.url) }.joined(separator: "\n")
+        return body + "\n\nAttached files (read them with the Read tool):\n" + list
     }
 
     // MARK: Stream handling

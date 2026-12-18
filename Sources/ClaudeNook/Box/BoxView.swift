@@ -60,6 +60,38 @@ struct BoxView: View {
 
 private enum CalendarSection { case events, reminders }
 
+/// "All ·  · G": which calendars the card shows, when both Mac calendars and Google are connected.
+private struct CalendarSourceToggle: View {
+    @Binding var filter: CalendarModel.SourceFilter
+
+    var body: some View {
+        HStack(spacing: 1) {
+            segment(.all) { Text("All").font(ClaudeTheme.sans(9, weight: .semibold)) }
+            segment(.apple) { Image(systemName: "apple.logo").font(.system(size: 9, weight: .semibold)) }
+            segment(.google) { Text("G").font(ClaudeTheme.sans(9.5, weight: .bold)) }
+        }
+        .padding(1.5)
+        .background(Capsule().fill(ClaudeTheme.cardHigh))
+    }
+
+    private func segment<Label: View>(_ value: CalendarModel.SourceFilter, @ViewBuilder label: () -> Label) -> some View {
+        let selected = filter == value
+        return Button {
+            withAnimation(.easeOut(duration: 0.15)) { filter = value }
+        } label: {
+            label()
+                .foregroundStyle(selected ? ClaudeTheme.ink : ClaudeTheme.secondary)
+                .frame(minWidth: 16)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(selected ? ClaudeTheme.orange : .clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(value == .all ? "All calendars" : (value == .apple ? "Apple Calendar" : "Google Calendar"))
+    }
+}
+
 /// Week strip on top; below it events of the chosen day and reminders. Hovering one of them for a moment
 /// lets it take over the card (the other shrinks to its title); leaving the card splits them again.
 private struct CalendarCard: View {
@@ -113,10 +145,15 @@ private struct CalendarCard: View {
             Text(selectedDay.formatted(.dateTime.month(.wide).day()))
                 .font(ClaudeTheme.serif(14, weight: .medium))
                 .foregroundStyle(ClaudeTheme.cream)
-            Text(selectedDay.formatted(.dateTime.weekday(.wide)))
-                .font(ClaudeTheme.serif(12))
-                .foregroundStyle(ClaudeTheme.tertiary)
+            if !calendar.canSwitchSource {
+                Text(selectedDay.formatted(.dateTime.weekday(.wide)))
+                    .font(ClaudeTheme.serif(12))
+                    .foregroundStyle(ClaudeTheme.tertiary)
+            }
             Spacer(minLength: 4)
+            if calendar.canSwitchSource {
+                CalendarSourceToggle(filter: $calendar.sourceFilter)
+            }
             if !isTodaySelected {
                 Button {
                     withAnimation(.easeOut(duration: 0.18)) { selectedDay = Calendar.current.startOfDay(for: Date()) }

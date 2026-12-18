@@ -6,8 +6,10 @@ import NookCore
 final class ClaudeCLIClient {
     static let systemPrompt = """
     You are Claude, answering inside ClaudeNook, a small chat window that drops down from the Mac's notch. \
-    The window is narrow, so keep answers short and skimmable unless asked for more. You have no access \
-    to the user's files from here.
+    The window is narrow, so keep answers short and skimmable unless asked for more. You can't browse \
+    the user's files from here. Files the user attaches (screenshots, images, documents) are saved in \
+    ./attachments (or listed by absolute path) and listed in their message: read them with the Read tool \
+    (images included) before answering.
     """
 
     /// Folder the CLI runs in: empty, so no project files or CLAUDE.md get pulled in.
@@ -24,10 +26,14 @@ final class ClaudeCLIClient {
     private var stderrData = Data()
     private let lock = NSLock()
 
-    init(prompt: String, model: String, resume sessionId: String?, customPath: String?) {
+    /// - Parameter extraDirectories: folders of attached files outside the chat folder, so Read may open them.
+    init(prompt: String, model: String, resume sessionId: String?, customPath: String?,
+         extraDirectories: [String] = []) {
         self.prompt = prompt
-        var claudeArgs = [
-            "--print",
+        var claudeArgs = ["--print"]
+        // `--add-dir` takes several values: keep each one directly followed by another flag.
+        for directory in extraDirectories { claudeArgs += ["--add-dir", directory] }
+        claudeArgs += [
             "--model", model,
             "--output-format", "stream-json",
             "--verbose",

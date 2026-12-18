@@ -29,6 +29,7 @@ final class SettingsWindowController {
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @AppStorage(SettingsKey.mascotEnabled) private var mascotEnabled = true
+    @AppStorage(SettingsKey.showMenuBarIcon) private var showMenuBarIcon = true
     @AppStorage(SettingsKey.mascotSize) private var mascotSize = 2.0
     @AppStorage(SettingsKey.sleepAfter) private var sleepAfter = 45.0
     @AppStorage(SettingsKey.claudePath) private var claudePath = ""
@@ -47,6 +48,10 @@ struct SettingsView: View {
             Section("General") {
                 Toggle("Open at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in setLaunchAtLogin(on) }
+                Toggle(isOn: $showMenuBarIcon) {
+                    Text("Show icon in the menu bar")
+                    Text("Hidden: open Settings with the gear in the open notch, or by opening ClaudeNook again from Applications.")
+                }
                 Toggle("Show little Claude", isOn: $mascotEnabled)
                 Picker("Size", selection: $mascotSize) {
                     Text("Small").tag(2.0)

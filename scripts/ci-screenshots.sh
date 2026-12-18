@@ -37,8 +37,14 @@ screencapture -x dist/screens/2-peek.png
 sleep 4
 screencapture -x dist/screens/3-chat-open.png
 
+# The + menu next to the send button (bottom right of the 480x330 chat panel).
+/tmp/mouse $((MID + 169)) 301 click
+sleep 1.5
+screencapture -x dist/screens/3b-plus-menu.png
+
 defaults write app.claudenook.ClaudeNook nookMode box
-osascript -e 'tell application "ClaudeNook" to quit' 2>/dev/null || pkill -x ClaudeNook
+# A menu may still be open, which would hold up a polite quit.
+pkill -x ClaudeNook
 sleep 1
 /tmp/mouse 50 600
 open dist/ClaudeNook.app
