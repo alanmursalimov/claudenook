@@ -123,6 +123,7 @@ final class AppModel: ObservableObject {
         brightness.start(displayID: NotchGeometry.detect().displayID)
 
         mascot.activityProvider = { [weak self] in self?.activity ?? .idle }
+        mascot.obstacleProvider = { [weak self] in self?.notchObstacle() }
 
         applySettings()
         hooksInstalled = HookInstaller.isInstalled()
@@ -218,6 +219,25 @@ final class AppModel: ObservableObject {
         if newDetail != activityDetail { activityDetail = newDetail }
         if newSince != busySince { busySince = newSince }
         if newSessions != sessions { sessions = newSessions }
+    }
+
+    /// The part of the top edge the notch panel covers right now (screen x, from the left edge).
+    private func notchObstacle() -> ClosedRange<Double>? {
+        guard let notch else { return nil }
+        let geometry = notch.state.geometry
+        let rect = geometry.notchRect
+        let center = Double(rect.midX - geometry.screenFrame.minX)
+        let halfWidth: Double
+        if notch.state.isOpen {
+            halfWidth = Double(notch.openSize.width) / 2
+        } else if collapsed != .none {
+            halfWidth = Double(rect.width) / 2 + Double(NotchSizes.wing + NotchSizes.ear)
+        } else if geometry.hasNotch {
+            halfWidth = Double(rect.width) / 2
+        } else {
+            return nil
+        }
+        return (center - halfWidth)...(center + halfWidth)
     }
 
     var collapsed: CollapsedContent {

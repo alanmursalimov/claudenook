@@ -221,6 +221,19 @@ final class MascotBrainTests: XCTestCase {
         XCTAssertEqual(brain.state.thread, 0)
     }
 
+    func testMovesOutWhenTheNotchGrows() {
+        var brain = MascotBrain(x: 600)
+        run(&brain, world(.windowed, .thinking), seconds: 0.1)
+        XCTAssertEqual(brain.state.pose, .type)
+        XCTAssertEqual(brain.state.x, 600, accuracy: 0.001)
+        // The live activity widens the notch to 560...952: he shuffles out of the way and keeps typing.
+        var wide = world(.windowed, .thinking)
+        wide.notch = 560...952
+        run(&brain, wide, seconds: 0.1)
+        XCTAssertEqual(brain.state.pose, .type)
+        XCTAssertLessThanOrEqual(brain.state.x, 560 - brain.halfWidth)
+    }
+
     func testContextSwitchResetsThread() {
         var brain = MascotBrain(x: 756)
         brain.state.pose = .hang

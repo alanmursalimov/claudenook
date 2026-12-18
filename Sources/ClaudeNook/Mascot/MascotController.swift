@@ -23,6 +23,8 @@ final class MascotController: ObservableObject {
 
     /// Read every frame.
     var activityProvider: () -> Activity = { .idle }
+    /// What the notch panel covers right now, in screen x points from the left edge (read every frame).
+    var obstacleProvider: () -> ClosedRange<Double>? = { nil }
 
     private var brain = MascotBrain(x: 300)
     private var rng = SystemRandom()
@@ -110,7 +112,7 @@ final class MascotController: ObservableObject {
         let now = CACurrentMediaTime()
         let dt = min(0.1, now - lastStep)
         lastStep = now
-        let notchRange = layout.notch.map { Double($0.minX)...Double($0.maxX) }
+        let notchRange = obstacleProvider() ?? layout.notch.map { Double($0.minX)...Double($0.maxX) }
         let world = MascotWorld(width: Double(layout.width), notch: notchRange,
                                 context: context, activity: activityProvider())
         brain.halfWidth = Double(pixel) * 7

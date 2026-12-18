@@ -30,7 +30,8 @@ public enum MascotPose: String, Sendable, CaseIterable {
 public struct MascotWorld: Equatable, Sendable {
     /// Screen width in points.
     public var width: Double
-    /// Horizontal extent of the notch, nil on screens without one.
+    /// Horizontal extent of the notch (including anything drawn around it right now),
+    /// nil when nothing covers the top of the screen.
     public var notch: ClosedRange<Double>?
     public var context: ScreenContext
     public var activity: Activity
@@ -120,6 +121,11 @@ public struct MascotBrain: Sendable {
             lastContext = world.context
             lastActivity = world.activity
             react(to: world, contextChanged: contextChanged, rng: &rng)
+        }
+
+        // The notch can grow (live activity, open panel): never stay hidden behind it.
+        if world.context != .desktop {
+            state.x = snapToEdge(state.x, world: world)
         }
 
         state.elapsed += dt
