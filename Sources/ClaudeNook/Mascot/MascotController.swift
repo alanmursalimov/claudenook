@@ -156,6 +156,7 @@ final class MascotController: ObservableObject {
         }
 
         let systemFullScreen = NSApp.currentSystemPresentationOptions.contains(.fullScreen)
+            || frontWindowIsFullScreen(on: screenCG)
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let newContext = ScreenContextClassifier.classify(
             screen: screenCG, systemFullScreen: systemFullScreen, menuBarVisible: menuBarVisible,
@@ -172,6 +173,30 @@ final class MascotController: ObservableObject {
                 withAnimation(.easeIn(duration: 0.45)) { self?.opacity = 1 }
             }
         }
+    }
+
+    /// The frontmost app's focused window is in macOS fullscreen on this screen (needs Accessibility).
+    /// More reliable than the presentation options, which mostly describe our own app.
+    private func frontWindowIsFullScreen(on screen: CGRect) -> Bool {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &value) == .success,
+              let window = value, CFGetTypeID(window) == AXUIElementGetTypeID() else { return false }
+        let axWindow = window as! AXUIElement
+        var full: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axWindow, "AXFullScreen" as CFString, &full) == .success,
+              (full as? Bool) == true else { return false }
+        var pos: CFTypeRef?
+        var point = CGPoint.zero
+        if AXUIElementCopyAttributeValue(axWindow, kAXPositionAttribute as CFString, &pos) == .success,
+           let pos, CFGetTypeID(pos) == AXValueGetTypeID() {
+            AXValueGetValue(pos as! AXValue, .cgPoint, &point)
+            // AX positions are global, origin top-left, like the CG screen frame.
+            return screen.insetBy(dx: -1, dy: -1).contains(CGPoint(x: point.x + 1, y: point.y + 1))
+        }
+        return true
     }
 }
 

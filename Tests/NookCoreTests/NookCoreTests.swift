@@ -191,6 +191,16 @@ final class MascotBrainTests: XCTestCase {
         }
     }
 
+    func testFallsAsleepOnBoardThenLandsOnWindow() {
+        var brain = MascotBrain(x: 300)
+        run(&brain, world(.desktop, .thinking), seconds: 10)
+        run(&brain, world(.desktop, .sleeping), seconds: 0.1)
+        XCTAssertEqual(brain.state.pose, .hoverSleep)
+        // A window reaches the menu bar under him: he gets off the board and sleeps on its edge.
+        run(&brain, world(.windowed, .sleeping), seconds: 3)
+        XCTAssertEqual(brain.state.pose, .sleep)
+    }
+
     func testDesktopHoverAndHang() {
         var brain = MascotBrain(x: 300)
         // Flies over to the spot right of the notch to work there.

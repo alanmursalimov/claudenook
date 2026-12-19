@@ -1,68 +1,95 @@
 # ClaudeNook
 
-A small notch app for macOS in the spirit of NotchNook, but Claude-flavoured. Hover over the notch for a
-Claude chat. Little Claude, a pixel creature in Claude orange, lives at the top of your screen: he works
-when Claude works and sleeps when nothing is going on.
+A Claude-flavoured notch app for macOS. Hover over the notch for a Claude chat, keep your calendar and
+system stats one swipe away, and approve Claude Code's tool requests right in the notch. Little Claude, a
+pixel creature in Claude orange, lives at the top of your screen: he works when Claude works and sleeps
+when nothing is going on.
+
+[image description: the notch open on a MacBook, showing the Claude chat with a reply and little Claude typing next to it]
 
 > A personal project. Not made by or affiliated with Anthropic.
 
-## What it does
+**[⬇ Download the latest ClaudeNook.dmg](https://github.com/alanmursalimov/claudenook/releases/latest)** · macOS 14 or later
 
-**Hover the notch** and it drops open. The pill at the very top switches between:
+## Features
 
-- **Claude**: just a chat, with a model picker (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2). Replies
-  stream in. Messages go through your installed Claude Code (`claude`), so your Claude plan covers them
-  and no API key is needed. The chat can't touch your files.
-- **Box**: the NotchNook-style widgets:
-  - Calendar for today, plus your reminders (tick them off right there)
-  - CPU, RAM and GPU with small graphs, plus battery
-  - AirDrop: drag files onto the notch and drop them
-  - Focus timer (25 min of focus with a 5 min break: Claude works with you, then naps)
-  - "Ask about clipboard": opens the chat with your clipboard ready to send
-  - Claude Code sessions: every running session, its project, its current tool and how long it's been at it
+### Chat in the notch
 
-**The closed notch** shows a live activity while Claude is busy: a tiny Claude typing, the current tool
-and a timer, or "Needs you" when Claude Code is waiting for permission. Volume and brightness changes show
-a small bar, and plugging in the charger shows your battery level.
+Hover the notch for a peek, click it to open. The pill at the top switches between **Claude** and **Box**.
 
-**Permission requests**: when Claude Code (in the terminal or in the Claude desktop app's Code tab) asks
-to run a tool, the notch opens by itself and shows what it wants to do, with **Deny**, **Always allow**
-(when Claude Code suggests a rule) and **Allow**, or "Answer in terminal" to answer there instead.
-Unanswered requests go back to the terminal after 5 minutes. Needs the hooks (below).
+- **Chat or Code**: *Chat* is claude.ai inside the notch, with your saved memories and projects.
+  *Code* runs your installed Claude Code (`claude`), so your Claude plan covers it and no API key is needed.
+- **Model picker** (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2) and an **effort picker** (Default, Low,
+  Medium, High, Extra high, Max).
+- **+ menu**: share your screen, select an area, add a file, paste an image, or run one of your skills.
+- A copy button under every reply.
 
-**Little Claude** roams along the top of the screen:
+[image description: the chat header with the Chat/Code switch, the effort menu open and the model picker]
+
+### Approve tools in the notch
+
+When Claude Code asks to run a tool, the notch opens by itself and shows what it wants to do. This
+works from the terminal, the Claude desktop app's Code tab, and the notch chat itself. You get
+**Deny**, **Always allow** (when Claude Code suggests a rule) and **Allow**, or "Answer in terminal".
+
+[image description: the notch open with "Allow Bash?", the command, and the Deny / Always allow / Allow buttons]
+
+### Box
+
+- **Calendar**: this week with clickable days. Swipe with two fingers to change weeks. Click the month to
+  jump to any month and year. Events and reminders expand on hover. Shows Apple Calendar, Google
+  Calendar, or both.
+- **System**: CPU, RAM and GPU with small graphs, plus battery.
+- **AirDrop**: drag files onto the notch and drop them. The notch opens on its own while you drag.
+- Focus timer, "Ask about clipboard", and a list of running Claude Code sessions.
+
+[image description: the Box tab with the week calendar, events, and the CPU/RAM/GPU graphs]
+
+### Little Claude
 
 | Where you are | Awake | Working | Asleep |
 |---|---|---|---|
-| Desktop (no windows) | Cruises on his hoverboard, or drops from the notch on a thread like a spider | Types on his laptop on the hoverboard | Naps on the hoverboard, or upside down on his thread |
-| Normal app window | Walks along the bottom edge of the menu bar, jumps, waves, sits, looks around | Sits and types | Curls up on the edge |
-| Fullscreen app | Walks along the border between the black strip and the app | Sits and types | Sleeps on the border |
+| Desktop (no windows) | Cruises on his hoverboard, or hangs from the notch like a spider | Types on his laptop on the hoverboard | Naps on the hoverboard or on his thread |
+| Normal app window | Walks along the menu bar edge, on top of windows that reach it | Runs to the right of the notch and types | Curls up on the edge |
+| Fullscreen app | Walks along the edge of the black strip | Sits and types | Sleeps on the edge |
 
+He also watches the chat while you type, and waves with a "!" when Claude needs your permission.
 "Working" means Claude is thinking anywhere: Claude Code (through hooks), the notch chat, or (as an
-experiment) the Claude desktop app. He falls asleep after 45 seconds of quiet. You can change that in Settings.
+experiment) the Claude desktop app.
+
+[image description: little Claude on his hoverboard on the desktop]
+[image description: little Claude hanging from the notch on a thread]
+[image description: little Claude walking along the menu bar edge above a window]
+
+The closed notch shows a live activity while Claude works, plus volume, brightness and battery bars.
 
 ## Install
 
-You need macOS 14 or later. A MacBook with a notch is best; other Macs get a virtual notch at the top center.
-
-1. Download `ClaudeNook.zip` from the latest successful run under **Actions → Build** (Artifacts), or
-   build it yourself (below). Unzip it and move `ClaudeNook.app` to Applications.
-2. The app is ad-hoc signed, so the first time, **right-click → Open** and confirm.
+1. Download **ClaudeNook.dmg** from [Releases](https://github.com/alanmursalimov/claudenook/releases/latest), open it and drag ClaudeNook into
+   Applications.
+2. The app is ad-hoc signed, not notarized. The first time, **right-click → Open** and confirm. If
+   macOS still refuses, go to System Settings → Privacy & Security and click **Open Anyway**.
 3. Have [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and signed in. Run
    `claude` in Terminal once if you haven't.
 4. Settings opens on first launch. Press **Test** next to "claude command" to check that it's found.
-5. To make little Claude react to Claude Code, press **Install…** next to "Claude Code hooks". This
-   adds a small hook to `~/.claude/settings.json` after showing you what it adds, and keeps a backup.
-   Restart running Claude Code sessions afterwards. If Settings says "Outdated", press **Update…** to
-   get approve / deny in the notch.
+5. Press **Install…** next to "Claude Code hooks", so little Claude reacts to Claude Code and approvals
+   show in the notch. This adds a small hook to `~/.claude/settings.json`, after showing you what it
+   adds, and keeps a backup. Restart running Claude Code sessions afterwards. If Settings says
+   "Outdated", press **Update…**.
 
-Optional:
+[image description: the Settings window]
+
+### Optional
 
 - **Calendar & Reminders**: click "Connect Calendar" in the Box, or allow access in Settings.
+- **Google Calendar**: uses your own read-only OAuth client.
+  1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable the Google Calendar API.
+  2. Set up the consent screen and add yourself as a test user.
+  3. Create an OAuth client ID of type *Desktop app*.
+  4. Paste its ID and secret into Settings and press **Sign in with Google**. The secret and the sign-in stay in your Keychain.
 - **Claude desktop app watching** (experimental): turn it on in Settings and allow Accessibility.
-  ClaudeNook then looks for the app's Stop button to tell when it's generating. It can miss or misfire
-  when the app's interface changes. macOS may ask for Accessibility again after each update, because the
-  app is ad-hoc signed.
+  Accessibility also helps little Claude tell when an app is fullscreen.
+- **Menu bar icon**: can be hidden in Settings.
 
 ## Build from source
 
@@ -74,28 +101,22 @@ swift test
 scripts/bundle.sh
 ```
 
-`bundle.sh` builds a universal `dist/ClaudeNook.app` and `dist/ClaudeNook.zip`. For quick runs during
-development, `swift run ClaudeNook` works too (it shows a Dock icon then).
+`bundle.sh` builds a universal `dist/ClaudeNook.app`, `dist/ClaudeNook.zip` and `dist/ClaudeNook.dmg`.
+For quick runs during development, `swift run ClaudeNook` works too (it shows a Dock icon then).
+
+New releases are published by pushing a tag like `v0.2.0`. CI builds the app and attaches the .dmg to a GitHub Release.
 
 ## How it's put together
 
 - `Sources/NookCore`: pure logic with no AppKit, unit-tested on macOS and Linux. It holds the activity
   tracker, hook event decoding, the Claude Code stream-json parser, screen context classification,
-  little Claude's brain, hook-settings merging and a tiny HTTP reader.
-- `Sources/ClaudeNook`: the app. It has the notch panel and its views, the chat (runs
-  `claude --print --output-format stream-json`), the Box widgets, the mascot window and pixel sprites,
-  the local hook server on `127.0.0.1:47823`, and the system monitors.
+  little Claude's brain, hook-settings merging, permission replies, Google Calendar helpers and a tiny
+  HTTP reader.
+- `Sources/ClaudeNook`: the app. It has the notch panel and its views, the chat (claude.ai in a web
+  view, or `claude --print --output-format stream-json`), the Box widgets, the mascot window and pixel
+  sprites, the local hook server on `127.0.0.1:47823`, and the system monitors.
 
-## Things to check after an update
+## Privacy
 
-1. Hover the notch: the chat opens. Switch to Box and back.
-2. Send a message with each model.
-3. With hooks installed, run `claude` and ask it something: Claude types in the notch and on screen.
-   When it asks for permission, the notch opens with Allow / Deny and he waves with a "!". Try Allow,
-   Deny, Always allow and "Answer in terminal", and Ctrl-C in the terminal while the notch asks (the
-   request disappears).
-4. Show the desktop, use a normal window, then a fullscreen app: hoverboard or spider, menu-bar walk,
-   black-strip walk.
-5. Wait about 45 seconds: he falls asleep.
-6. Drag a file onto the notch: AirDrop opens.
-7. Plug in the charger, and change the volume and brightness.
+Everything runs on your Mac. The hook server listens only on `127.0.0.1`. Chat goes through your own
+Claude Code or claude.ai session. Google Calendar access is read-only and its tokens stay in your Keychain.

@@ -17,6 +17,8 @@ jobs:
   macos:
     name: Build app (macOS)
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,8 +34,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ClaudeNook
-          path: dist/ClaudeNook.zip
+          path: |
+            dist/ClaudeNook.zip
+            dist/ClaudeNook.dmg
           if-no-files-found: error
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/ClaudeNook.dmg dist/ClaudeNook.zip \
+            --repo "$GITHUB_REPOSITORY" --title "ClaudeNook $GITHUB_REF_NAME" --generate-notes
       - name: Screenshots
         continue-on-error: true
         run: scripts/ci-screenshots.sh

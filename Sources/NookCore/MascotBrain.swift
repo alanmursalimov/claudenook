@@ -510,7 +510,9 @@ public struct MascotBrain: Sendable {
         if state.pose.isOnEdge {
             if !ground { boardUp(then: state.pose.airborne) }
         } else if ground {
+            // Busy or asleep on the board over a window: get off and do it on the edge.
             let busy = state.pose == .hoverType || state.pose == .hoverWave || state.pose == .hoverWatch
+                || state.pose == .hoverSleep
             if world.context == .fullscreen || (busy && canLand(at: state.x, world: world)) {
                 boardDown(then: state.pose.grounded)
             }
