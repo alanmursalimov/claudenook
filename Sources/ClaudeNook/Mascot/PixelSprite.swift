@@ -162,7 +162,8 @@ enum PixelSprite {
         var figure: [Pixel] = []
         let nod = nodding && Int(time * 5) % 2 == 0
         body(drop: nod ? 1 : 0, look: 1, eyes: eyes, arms: .down, frame: 0, into: &figure)
-        if nodding { shift(&figure, dx: 1, rows: (nod ? 1 : 0)...(nod ? 3 : 2)) }
+        // Lean in as one piece (shifting only some rows shears him and throws off where his eyes look).
+        if nodding { shift(&figure, dx: 1) }
         if nod {
             for col in [2, 4, 8, 10] { figure.append(Pixel(x: col, y: 7, ink: .body)) }
         } else {
@@ -234,7 +235,7 @@ enum PixelSprite {
             let scan = [-1, 0, 1, -1][Int(time * 1.3) % 4]
             body(drop: 1, look: scan, eyes: eyes, arms: .down, frame: 0, into: &figure)
             for i in figure.indices where figure[i].ink == .eye { figure[i].y += 1 }
-            shift(&figure, dx: 1, rows: 1...4)
+            shift(&figure, dx: 1) // the whole body leans over the edge, the feet stay
             for col in [2, 4, 8, 10] { figure.append(Pixel(x: col, y: 7, ink: .body)) }
             px += figure
         case .wave:
