@@ -412,6 +412,7 @@ public struct MascotBrain: Sendable {
         keepVisible(world: world)
         keepAtSpot(world: world)
         settle(world: world)
+        checkLanding(world: world)
 
         state.elapsed += dt
         let done = state.elapsed >= state.duration
@@ -790,6 +791,38 @@ public struct MascotBrain: Sendable {
         }
     }
 
+    /// Mid-air, the place he is jumping to moved or went away (its window moved, closed or got covered):
+    /// follow it when it only moved a little, else jump on to a window top below or the board.
+    private mutating func checkLanding(world: MascotWorld) {
+        guard state.pose.isTraveling, var travel = state.travel else { return }
+        switch travel.end {
+        case .board:
+            return
+        case .edge:
+            if onGround(travel.to.x, world: world) { return }
+        case .perch(let y):
+            if let found = perch(at: travel.to.x, y: y, world: world, tolerance: 40) {
+                guard found.y != y else { return }
+                travel.end = .perch(found.y)
+                travel.to.y = found.y
+                travel.apex = min(travel.apex, found.y)
+                state.travel = travel
+                return
+            }
+        }
+        let feet = state.feetY ?? travel.position(at: state.progress).y
+        var landing = MascotFooting.board
+        if world.context == .windowed,
+           let below = world.perches.filter({ $0.y >= feet }).compactMap({ perch(at: travel.to.x, y: $0.y, world: world) })
+               .min(by: { $0.y < $1.y }) {
+            landing = .perch(below.y)
+        }
+        state.feetY = feet
+        // He lets go of the web, if he was swinging: from here on it is a plain jump.
+        startTravel(.hop, to: travel.to.x, landing: landing, world: world)
+        state.travel?.then = travel.then
+    }
+
     private mutating func clearGoal() {
         state.targetX = nil
         state.arrive = nil
@@ -1027,6 +1060,12 @@ public struct MascotBrain: Sendable {
         }
     }
 
+    /// Going from `a` to `b` takes him past the notch.
+    private func crossesNotch(_ a: Double, _ b: Double, world: MascotWorld) -> Bool {
+        guard let notch = world.notch else { return false }
+        return min(a, b) - halfWidth < notch.upperBound && max(a, b) + halfWidth > notch.lowerBound
+    }
+
     /// Somewhere to hop to from where he is: another window top in reach, or (from a window top) the menu bar edge.
     private func hopTarget(world: MascotWorld, rng: inout some RandomSource) -> (Double, MascotFooting)? {
         guard world.context == .windowed else { return nil }
@@ -1034,6 +1073,15 @@ public struct MascotBrain: Sendable {
         let inset = halfWidth * 0.5
         let x = state.x
         let reach = max(screenLow, x - hopReach)...max(screenLow, min(screenHigh, x + hopReach))
+        // Up at the menu bar edge he would pass behind the notch: hops to or from it stay on his side.
+        func besideEdge(_ a: Double, _ b: Double) -> ClosedRange<Double>? {
+            guard let notch = world.notch else { return a <= b ? a...b : nil }
+            if crossesNotch(x, x, world: world) { return nil }
+            let (low, high) = x < notch.lowerBound ? (a, min(b, notch.lowerBound - halfWidth))
+                                                   : (max(a, notch.upperBound + halfWidth), b)
+            return low <= high ? low...high : nil
+        }
+        let fromEdge = footing == .edge
         var options: [(ClosedRange<Double>, MascotFooting)] = []
         for perch in world.perches {
             // Not the one he is on.
@@ -1041,12 +1089,16 @@ public struct MascotBrain: Sendable {
                x >= perch.span.lowerBound - 0.001, x <= perch.span.upperBound + 0.001 { continue }
             let a = max(reach.lowerBound, perch.span.lowerBound + inset)
             let b = min(reach.upperBound, perch.span.upperBound - inset)
-            if a <= b { options.append((a...b, .perch(perch.y))) }
+            if fromEdge {
+                if let range = besideEdge(a, b) { options.append((range, .perch(perch.y))) }
+            } else if a <= b {
+                options.append((a...b, .perch(perch.y)))
+            }
         }
         if state.perch != nil {
             for segment in walkSegments(in: world) {
                 let a = max(reach.lowerBound, segment.lowerBound), b = min(reach.upperBound, segment.upperBound)
-                if a <= b { options.append((a...b, .edge)) }
+                if let range = besideEdge(a, b) { options.append((range, .edge)) }
             }
         }
         guard !options.isEmpty else { return nil }
@@ -1065,10 +1117,7 @@ public struct MascotBrain: Sendable {
             let x = state.x + Double(direction) * distance
             guard x >= max(screenLow, roam.lowerBound), x <= min(screenHigh, roam.upperBound) else { continue }
             // Stays on one side of the notch.
-            if let notch = world.notch {
-                let low = min(state.x, x) - halfWidth, high = max(state.x, x) + halfWidth
-                if low < notch.upperBound && high > notch.lowerBound { continue }
-            }
+            if crossesNotch(state.x, x, world: world) { continue }
             // Lands on a window top or the menu bar edge where there is one, else back on the board.
             let landing: MascotFooting
             if world.context == .windowed,
@@ -1100,6 +1149,10 @@ public struct MascotBrain: Sendable {
         } else {
             // Keep his head on screen at the top of the hop.
             travel.apex = max(min(from.y, to.y) - (18 + 0.1 * dx), halfWidth * 1.3)
+            // Passing under the notch: no higher than the hoverboard (which clears it), or he vanishes behind it.
+            if crossesNotch(from.x, to.x, world: world) {
+                travel.apex = max(travel.apex, min(world.hoverY, from.y, to.y))
+            }
             let rise = max(0, from.y - travel.apex), fall = max(0, to.y - travel.apex)
             duration = max(0.4, (2 * rise / gravity).squareRoot() + (2 * fall / gravity).squareRoot())
         }

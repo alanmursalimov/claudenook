@@ -63,8 +63,9 @@ public enum ScreenContextClassifier {
     }
 
     /// A normal app window of reasonable size that shows on `screen`.
-    static func isAppWindow(_ window: WindowSnapshot, on screen: CGRect, ownPID: Int32) -> Bool {
-        guard window.layer == 0, window.alpha > 0.01, window.ownerPID != ownPID else { return false }
+    /// - Parameter includeOwn: count this app's own normal windows (like Settings) too.
+    static func isAppWindow(_ window: WindowSnapshot, on screen: CGRect, ownPID: Int32, includeOwn: Bool = false) -> Bool {
+        guard window.layer == 0, window.alpha > 0.01, includeOwn || window.ownerPID != ownPID else { return false }
         if let owner = window.ownerName, ignoredOwners.contains(owner) { return false }
         guard window.bounds.width >= 120, window.bounds.height >= 80 else { return false }
         let overlap = window.bounds.intersection(screen)
@@ -110,7 +111,8 @@ public enum ScreenContextClassifier {
 
     /// Tops of app windows lower down the screen that little Claude can stand on: the parts not hidden
     /// by a window in front (`windows` is front to back, as `CGWindowListCopyWindowInfo` lists them),
-    /// with room above for him.
+    /// with room above for him. This app's own normal windows (Settings) count like any other;
+    /// its overlay panels (little Claude's and the notch's) neither hide edges nor are any.
     ///
     /// - Parameters:
     ///   - screen: the screen's frame in global CG coordinates (origin top-left).
@@ -132,7 +134,7 @@ public enum ScreenContextClassifier {
         let lowest = Double(screen.height) - bottomMargin
         let screenArea = Double(screen.width * screen.height)
         var result: [MascotPerch] = []
-        for (index, window) in windows.enumerated() where isAppWindow(window, on: screen, ownPID: ownPID) {
+        for (index, window) in windows.enumerated() where isAppWindow(window, on: screen, ownPID: ownPID, includeOwn: true) {
             let top = Double(window.bounds.minY) - originY
             guard top >= highest, top <= lowest else { continue }
             let left = max(0, Double(window.bounds.minX) - originX)
@@ -140,7 +142,8 @@ public enum ScreenContextClassifier {
             guard left < right else { continue }
             var pieces = [left...right]
             for front in windows[..<index] {
-                guard front.alpha > 0.01, front.ownerPID != ownPID, front.layer >= 0 else { continue }
+                // Our own overlay panels float above everything and are see-through; our own windows are not.
+                guard front.alpha > 0.01, front.layer >= 0, front.ownerPID != ownPID || front.layer == 0 else { continue }
                 if let owner = front.ownerName, transparentOwners.contains(owner) { continue }
                 // Overlays across the whole screen above the windows (like this app's own) are see-through.
                 if front.layer > 0 && Double(front.bounds.width * front.bounds.height) >= screenArea * 0.9 { continue }

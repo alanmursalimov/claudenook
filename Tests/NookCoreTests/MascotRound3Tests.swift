@@ -19,10 +19,11 @@ final class PerchTests: XCTestCase {
             window(700, 37, 300, 500),            // right under the menu bar: a top span, not a perch
             window(1100, 60, 300, 300),           // too close to the menu bar to stand on
             window(200, 900, 600, 80),            // by the Dock
-            window(900, 500, 300, 200, pid: 99),  // our own
+            window(900, 500, 300, 200, pid: 99),  // our own Settings window: a window like any other
             window(0, 900, 1512, 82, owner: "Dock", layer: 20),
         ])
-        XCTAssertEqual(result, [MascotPerch(y: 300, span: 100...500)])
+        // (Its left end is behind the window at 700...1000, which is listed in front.)
+        XCTAssertEqual(result, [MascotPerch(y: 300, span: 100...500), MascotPerch(y: 500, span: 1000...1200)])
     }
 
     func testOnlyTheVisiblePartsOfAnEdgeCount() {

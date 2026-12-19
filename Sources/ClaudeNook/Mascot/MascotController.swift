@@ -45,6 +45,8 @@ final class MascotController: ObservableObject {
     private var gaming = false
     /// Whether each app (by process id) is a game: reading its Info.plist once is enough.
     private var gameCache: [pid_t: Bool] = [:]
+    /// When window tops were last read (`refreshPerches` or `refreshContext`).
+    private var lastWindowRead = CACurrentMediaTime()
 
     var currentActivity: Activity { activityProvider() }
 
@@ -132,6 +134,12 @@ final class MascotController: ObservableObject {
         }
         let menuBar = Double(layout.menuBarHeight), strip = Double(layout.stripHeight)
         let spriteHeight = Double(PixelSprite.gridHeight) * Double(pixel)
+        // On a window top or jumping to one: read where windows are several times a second, so he moves
+        // with a window as it is dragged instead of floating above it or sinking into it for up to a second.
+        if context == .windowed, brain.state.perch != nil || brain.state.pose.isTraveling,
+           now - lastWindowRead >= 0.2 {
+            refreshPerches()
+        }
         let mouse = NSEvent.mouseLocation
         let screen = geometry.screenFrame
         let pointer = MascotPoint(x: Double(mouse.x - screen.minX), y: Double(screen.maxY - mouse.y))
@@ -148,7 +156,8 @@ final class MascotController: ObservableObject {
         time = now
     }
 
-    private func refreshContext() {
+    /// The windows on screen, front to back, and whether the menu bar shows on our screen.
+    private func readWindows() -> (windows: [WindowSnapshot], menuBarVisible: Bool) {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         let info = (CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]) ?? []
         let screenCG = geometry.screenFrameCG
@@ -170,6 +179,24 @@ final class MascotController: ObservableObject {
             }
             windows.append(WindowSnapshot(bounds: bounds, layer: layer, alpha: alpha, ownerPID: pid, ownerName: owner))
         }
+        return (windows, menuBarVisible)
+    }
+
+    /// Window tops only, without the rest of the context check.
+    private func refreshPerches() {
+        lastWindowRead = CACurrentMediaTime()
+        let windows = readWindows().windows
+        let screenCG = geometry.screenFrameCG
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let menuBar = Double(geometry.menuBarHeight)
+        windowTops = ScreenContextClassifier.topSpans(screen: screenCG, windows: windows, menuBarHeight: menuBar, ownPID: ownPID)
+        perches = ScreenContextClassifier.perches(screen: screenCG, windows: windows, menuBarHeight: menuBar, ownPID: ownPID)
+    }
+
+    private func refreshContext() {
+        lastWindowRead = CACurrentMediaTime()
+        let (windows, menuBarVisible) = readWindows()
+        let screenCG = geometry.screenFrameCG
 
         let systemFullScreen = NSApp.currentSystemPresentationOptions.contains(.fullScreen)
             || frontWindowIsFullScreen(on: screenCG)
