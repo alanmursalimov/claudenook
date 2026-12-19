@@ -11,6 +11,8 @@ enum SettingsKey {
     static let mascotEnabled = "mascotEnabled"
     static let mascotSize = "mascotSize"
     static let desktopWatcher = "desktopWatcher"
+    /// Show the Claude desktop app's own permission prompts in the notch (read through Accessibility).
+    static let desktopPermissions = "desktopPermissions"
     /// "web" (claude.ai, your account) or "code" (Claude Code CLI).
     static let chatKind = "chatKind"
     static let googleClientID = "googleClientID"
@@ -32,6 +34,7 @@ enum SettingsKey {
             mascotEnabled: true,
             mascotSize: 2.0,
             desktopWatcher: false,
+            desktopPermissions: true,
             chatKind: ChatKind.code.rawValue,
             mascotRoam: 300.0,
             showMenuBarIcon: true,
@@ -77,6 +80,16 @@ struct PendingPermission: Identifiable {
     let receivedAt: Date
     /// Asked by the notch's own Code chat, which has no terminal to fall back to.
     var fromNotchChat = false
+    /// A prompt the Claude desktop app shows itself; answering presses its button there.
+    var fromDesktopApp = false
+    /// Which of the app's buttons exist (desktop-app prompts only).
+    var appHasAllow = true
+    var appHasAlways = false
+    /// The app's own text of its "always" button.
+    var appAlwaysLabel: String?
+
+    var showsAllow: Bool { fromDesktopApp ? appHasAllow : true }
+    var showsAlways: Bool { fromDesktopApp ? appHasAlways : info.hasAlwaysOption }
 }
 
 /// Everything the app knows, in one place.
@@ -126,6 +139,8 @@ final class AppModel: ObservableObject {
     private var permissionShownAt = Date.distantPast
     /// Unanswered requests go back to the terminal after this long (the hook gives up at 10 min).
     private let permissionTimeout: TimeInterval = 300
+    /// When the last hook request came in: a Claude app prompt seen at the same time is the same request.
+    private var lastHookPermissionAt: Date?
 
     private init() {
         SettingsKey.registerDefaults()
@@ -184,6 +199,13 @@ final class AppModel: ObservableObject {
             self.tracker.setBusy(.desktopApp, busy, detail: "Claude app", at: Date())
             self.refresh()
         }
+        desktopWatcher.onPrompt = { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .appeared(let prompt): self.receiveAppPrompt(prompt)
+            case .gone(let id): self.removePermission(id)
+            }
+        }
 
         battery.onPluggedIn = { [weak self] in self?.flashCharging() }
         battery.start()
@@ -240,7 +262,10 @@ final class AppModel: ObservableObject {
             mascot.stop()
         }
 
-        if defaults.bool(forKey: SettingsKey.desktopWatcher) {
+        let watchBusy = defaults.bool(forKey: SettingsKey.desktopWatcher)
+        let watchPrompts = defaults.bool(forKey: SettingsKey.desktopPermissions)
+        desktopWatcher.configure(busy: watchBusy, prompts: watchPrompts)
+        if watchBusy || watchPrompts {
             desktopWatcher.start()
         } else {
             desktopWatcher.stop()
@@ -296,6 +321,7 @@ final class AppModel: ObservableObject {
         let fromNotchChat = info.cwd.map { cwd in
             tracker.ignoredCwdPrefixes.contains { !$0.isEmpty && cwd.hasPrefix($0) }
         } ?? false
+        lastHookPermissionAt = Date()
         if info.prefersTerminal {
             respond(fromNotchChat ? .deny : .passToTerminal)
             return
@@ -312,6 +338,35 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The Claude desktop app shows its own permission prompt (its Code tab doesn't run our hook).
+    /// The card's buttons press the app's; nothing is pressed when you answer in the app or it times out.
+    private func receiveAppPrompt(_ prompt: ClaudeAppPrompt) {
+        guard !DesktopPermission.isDuplicate(promptSeenAt: prompt.firstSeen, lastHookRequestAt: lastHookPermissionAt),
+              !permissions.contains(where: { $0.id == prompt.id })
+        else { return }
+        let watcher = desktopWatcher
+        var pending = PendingPermission(id: prompt.id, info: prompt.info, respond: { decision in
+            switch decision {
+            case .allow: watcher.press(prompt, .allow)
+            case .allowAlways: watcher.press(prompt, .allowAlways)
+            case .deny: watcher.press(prompt, .deny)
+            case .passToTerminal: break // answered in the app (or timed out): leave it to the app
+            }
+        }, receivedAt: Date())
+        pending.fromDesktopApp = true
+        pending.appHasAllow = prompt.allowButton != nil
+        pending.appHasAlways = prompt.alwaysButton != nil
+        pending.appAlwaysLabel = prompt.alwaysLabel
+        if permissions.isEmpty { permissionShownAt = Date() }
+        permissions.append(pending)
+        notch.showPermissions()
+        let id = prompt.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + permissionTimeout) { [weak self] in
+            // Just drop the card; the prompt stays in the app.
+            self?.answerPermission(id, .passToTerminal, force: true)
+        }
+    }
+
     /// Answers a request from the notch. Ignores clicks that land right after a new request
     /// slid under the cursor, so a double click can't approve the next one by accident.
     func answerPermission(_ id: UUID, _ decision: PermissionDecision, force: Bool = false) {
@@ -322,7 +377,9 @@ final class AppModel: ObservableObject {
         pending.respond(decision)
 
         let info = pending.info
-        switch decision {
+        // App prompts have no Claude Code session to update (their busy state comes from the watcher).
+        let trackedDecision: PermissionDecision = pending.fromDesktopApp ? .passToTerminal : decision
+        switch trackedDecision {
         case .allow, .allowAlways:
             tracker.apply(HookEvent(kind: .permissionAnswered(info.toolName), sessionId: info.sessionId, cwd: info.cwd, agentId: info.agentId), at: Date())
         case .deny:
@@ -335,7 +392,8 @@ final class AppModel: ObservableObject {
         if permissions.isEmpty { notch.permissionsFinished() }
     }
 
-    /// The hook went away by itself (stopped in the terminal, or answered there).
+    /// The hook went away by itself (stopped in the terminal, or answered there), or the Claude app's
+    /// prompt left its window.
     private func removePermission(_ id: UUID) {
         guard let index = permissions.firstIndex(where: { $0.id == id }) else { return }
         permissions.remove(at: index)

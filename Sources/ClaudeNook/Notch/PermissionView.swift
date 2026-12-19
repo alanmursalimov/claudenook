@@ -24,7 +24,7 @@ struct PermissionView: View {
         HStack(spacing: 0) {
             HStack(spacing: 5) {
                 SparkShape().fill(ClaudeTheme.orange).frame(width: 11, height: 11)
-                Text("Claude Code")
+                Text(pending.fromDesktopApp ? "Claude" : "Claude Code")
                     .font(ClaudeTheme.sans(10.5, weight: .semibold))
                     .foregroundStyle(ClaudeTheme.cream)
             }
@@ -32,7 +32,7 @@ struct PermissionView: View {
             .fixedSize()
             Spacer(minLength: notchSize.width + 12)
             HStack(spacing: 6) {
-                Text(pending.fromNotchChat ? "Notch chat" : pending.info.projectName)
+                Text(pending.fromNotchChat ? "Notch chat" : pending.fromDesktopApp ? "Claude app" : pending.info.projectName)
                     .font(ClaudeTheme.sans(10.5, weight: .medium))
                     .foregroundStyle(ClaudeTheme.secondary)
                     .lineLimit(1)
@@ -89,7 +89,11 @@ struct PermissionView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 6) {
-                if !pending.fromNotchChat {
+                if pending.fromDesktopApp {
+                    Button("Answer in app") { answer(pending, .passToTerminal) }
+                        .buttonStyle(TextLinkStyle())
+                        .help("Close this card and answer in the Claude app")
+                } else if !pending.fromNotchChat {
                     Button("Answer in terminal") { answer(pending, .passToTerminal) }
                         .buttonStyle(TextLinkStyle())
                         .help("Let Claude Code ask in its own window instead")
@@ -97,13 +101,16 @@ struct PermissionView: View {
                 Spacer(minLength: 8)
                 Button("Deny") { answer(pending, .deny) }
                     .buttonStyle(DecisionButtonStyle(primary: false))
-                if info.hasAlwaysOption {
+                if pending.showsAlways {
                     Button("Always allow") { answer(pending, .allowAlways) }
-                        .buttonStyle(DecisionButtonStyle(primary: false))
-                        .help("Allow, and add the rule Claude Code suggested so it doesn't ask again")
+                        .buttonStyle(DecisionButtonStyle(primary: !pending.showsAllow))
+                        .help(pending.appAlwaysLabel.map { "Presses \"\($0)\" in the Claude app" }
+                            ?? "Allow, and add the rule Claude Code suggested so it doesn't ask again")
                 }
-                Button("Allow") { answer(pending, .allow) }
-                    .buttonStyle(DecisionButtonStyle(primary: true))
+                if pending.showsAllow {
+                    Button("Allow") { answer(pending, .allow) }
+                        .buttonStyle(DecisionButtonStyle(primary: true))
+                }
             }
         }
         .padding(.horizontal, 14)
