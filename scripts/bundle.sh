@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 # On a release tag (v1.2.3) CI passes the version through GITHUB_REF_NAME.
 TAG="${GITHUB_REF_NAME:-}"
 if [[ "$TAG" =~ ^v[0-9] ]]; then VERSION="${VERSION:-${TAG#v}}"; fi
-VERSION="${VERSION:-0.2.1}"
+VERSION="${VERSION:-0.2.2}"
 BUILD="${BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 APP="dist/ClaudeNook.app"
 
