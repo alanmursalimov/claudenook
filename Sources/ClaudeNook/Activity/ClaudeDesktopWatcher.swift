@@ -297,6 +297,17 @@ final class ClaudeAppPrompt {
     }
 }
 
+extension ClaudeAppPrompt {
+    fileprivate func button(for kind: PermissionButtonKind) -> AXUIElement? {
+        switch kind {
+        case .allow: return allowButton
+        case .allowAlways: return alwaysButton
+        case .deny: return denyButton
+        case .other: return nil
+        }
+    }
+}
+
 enum ClaudeAppPromptEvent {
     case appeared(ClaudeAppPrompt)
     /// Answered in the app, replaced by another prompt, or the app went away.
@@ -328,30 +339,347 @@ extension ClaudeDesktopWatcher {
         .appendingPathComponent("Library/Logs/ClaudeNook/desktop-permission.log")
     private static let maxLogSize = 200_000
 
-    /// Presses the app's button for `kind`, if the prompt is still the one the card showed.
-    /// Anything else (it changed, the press failed) brings the app forward to answer there.
+    /// Presses the app's button for `kind`, if the prompt is still the one the card showed, and checks
+    /// that the prompt went away. Tries one way after another until it does; each step goes to the log.
+    /// If none works (or the prompt changed), brings the app forward to answer there.
     func press(_ prompt: ClaudeAppPrompt, _ kind: PermissionButtonKind) {
+        guard kind != .other else { return }
         queue.async { [weak self] in
             guard let self else { return }
-            let button: AXUIElement?
-            switch kind {
-            case .allow: button = prompt.allowButton
-            case .allowAlways: button = prompt.alwaysButton
-            case .deny: button = prompt.denyButton
-            case .other: button = nil
-            }
-            guard let button else { return }
-            let same = self.currentSignature(of: prompt) == prompt.signature
-                && DesktopPermission.classify(self.buttonLabel(button)) == kind
-            let result: AXError = same ? AXUIElementPerformAction(button, kAXPressAction as CFString) : .failure
-            guard result != .success else { return }
-            self.appendLog("\(Self.timestamp()) press \(kind) failed (\(same ? "AXError \(result.rawValue)" : "prompt changed"))\n")
+            var log = ["\(Self.timestamp()) press \(kind) for \"\(prompt.info.title)\""]
+            let done = self.runPress(prompt, kind, log: &log)
+            self.appendLog(log.joined(separator: "\n") + "\n")
+            guard !done else { return }
             DispatchQueue.main.async {
                 NSSound.beep()
-                let app = Self.bundleIDs.lazy
-                    .compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first
-                _ = app?.activate()
+                _ = Self.claudeApp()?.activate()
             }
+        }
+    }
+
+    private static func claudeApp() -> NSRunningApplication? {
+        bundleIDs.lazy.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }.first
+    }
+
+    /// The fallback chain. True once the prompt left the app's window.
+    private func runPress(_ original: ClaudeAppPrompt, _ kind: PermissionButtonKind, log: inout [String]) -> Bool {
+        guard AXIsProcessTrusted(), let app = Self.claudeApp() else {
+            log.append("  failed: no Accessibility permission, or the Claude app isn't running")
+            return false
+        }
+        let pid = app.processIdentifier
+        let started = Date()
+        var tried: [AXUIElement] = []
+        var shown = original
+        if currentSignature(of: original) != original.signature {
+            guard let rebuilt = freshPrompt(like: original) else {
+                log.append("  failed: the prompt is gone or changed; nothing pressed")
+                return false
+            }
+            log.append("  the prompt was rebuilt; using its new elements")
+            shown = rebuilt
+        }
+        log.append("  buttons: " + shown.buttons.map { "\(role($0)) \"\(buttonLabel($0))\"" }.joined(separator: ", "))
+        guard let first = shown.button(for: kind) else {
+            log.append("  failed: the prompt has no \(kind) button")
+            return false
+        }
+        var target = first
+        log.append("  target: " + describe(target))
+        let kindNow = DesktopPermission.classify(buttonLabel(target))
+        guard kindNow == kind else {
+            log.append("  failed: the target now reads as \(kindNow); nothing pressed")
+            return false
+        }
+
+        /// Runs one step; true when the prompt is gone afterwards. Keeps `shown` up to date otherwise.
+        func attempt(_ step: String, _ element: AXUIElement, action: String = kAXPressAction as String) -> Bool {
+            tried.append(element)
+            let result = AXUIElementPerformAction(element, action as CFString)
+            // An action Chromium reports as failed may still have run: look anyway, briefly.
+            let ran = result == .success || result == .cannotComplete
+            guard let still = waitUntilGone(original, shown: shown, wait: ran ? 1.2 : 0.2) else {
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                log.append("  \(step): \(action) -> \(Self.name(result)); prompt gone. Done by this step (\(ms) ms)")
+                return true
+            }
+            shown = still
+            log.append("  \(step): \(action) -> \(Self.name(result)); prompt still there")
+            return false
+        }
+        func wasTried(_ element: AXUIElement) -> Bool { tried.contains { CFEqual($0, element) } }
+
+        // 1. AXPress on the matched element.
+        if attempt("step 1 (press)", target) { return true }
+
+        // 2. The nearest AXButton around it (it may be a text or group inside the real button, or the reverse).
+        let nearby = nearbyButtons(of: target).filter { !wasTried($0) }
+        if nearby.isEmpty { log.append("  step 2 (nearby button): none") }
+        for element in nearby {
+            log.append("  step 2 element: " + describe(element))
+            if attempt("step 2 (nearby button)", element) { return true }
+        }
+
+        // 3. The button found afresh in the prompt as it is now, by its kind, not the stored reference.
+        if let rebuilt = freshPrompt(like: original) {
+            shown = rebuilt
+            if let fresh = rebuilt.button(for: kind) {
+                target = fresh
+                if wasTried(fresh) {
+                    log.append("  step 3 (found afresh): same element as before, skipped")
+                } else {
+                    log.append("  step 3 element: " + describe(fresh))
+                    if attempt("step 3 (found afresh)", fresh) { return true }
+                }
+            } else {
+                log.append("  step 3 (found afresh): the prompt has no \(kind) button now")
+            }
+        } else if waitUntilGone(original, shown: shown, wait: 0) == nil {
+            log.append("  step 3 (found afresh): the prompt is gone. Done")
+            return true
+        } else {
+            log.append("  step 3 (found afresh): not found by a fresh search")
+        }
+
+        // The prompt may have been rebuilt while waiting: go on with its current button.
+        if let latest = shown.button(for: kind) { target = latest }
+
+        // 4. AXConfirm, where the element offers it.
+        if actions(of: target).contains(kAXConfirmAction as String) {
+            if attempt("step 4 (confirm)", target, action: kAXConfirmAction as String) { return true }
+        } else {
+            log.append("  step 4 (confirm): not offered")
+        }
+
+        // 5. With the app in front: some buttons ignore presses while their window is in the background.
+        let previous = bringToFront(pid: pid, element: target, log: &log)
+        if attempt("step 5 (press, app in front)", target) {
+            restoreFront(previous)
+            return true
+        }
+
+        // 6. A real mouse click on the button's centre.
+        if click(target, pid: pid, log: &log) {
+            if waitUntilGone(original, shown: shown, wait: 1.2) == nil {
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                log.append("  step 6 (mouse click): prompt gone. Done by this step (\(ms) ms)")
+                restoreFront(previous)
+                return true
+            }
+            log.append("  step 6 (mouse click): prompt still there")
+        }
+        log.append("  failed: every step left the prompt in place; the app comes forward to answer there")
+        return false
+    }
+
+    /// Waits up to `wait` seconds for the prompt to leave the window. nil once it's gone; else the
+    /// prompt as it is still shown (its elements may have been rebuilt).
+    private func waitUntilGone(_ original: ClaudeAppPrompt, shown: ClaudeAppPrompt,
+                               wait: TimeInterval) -> ClaudeAppPrompt? {
+        let deadline = Date().addingTimeInterval(wait)
+        var current = shown
+        while true {
+            if currentSignature(of: current) != original.signature {
+                // Its elements went away: gone, or rebuilt with the same buttons and texts.
+                guard let rebuilt = freshPrompt(like: original) else { return nil }
+                current = rebuilt
+            }
+            if Date() >= deadline { return current }
+            usleep(100_000)
+        }
+    }
+
+    /// Searches the app's windows for a prompt with the same buttons and texts as `prompt`.
+    private func freshPrompt(like prompt: ClaudeAppPrompt) -> ClaudeAppPrompt? {
+        guard let app = Self.claudeApp() else { return nil }
+        var roots: [AXUIElement] = []
+        if let promptAnchor, string(promptAnchor, kAXRoleAttribute as String) != nil { roots.append(promptAnchor) }
+        if let anchor, string(anchor, kAXRoleAttribute as String) != nil { roots.append(parent(of: anchor) ?? anchor) }
+        for root in roots {
+            var scan = ButtonScan(budget: 800)
+            if let found = scanForPrompt(root, scan: &scan), found.signature == prompt.signature { return found }
+        }
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
+                                      kAXWindowsAttribute as CFString, &value)
+        let windows = (value as? [AnyObject])?.compactMap { item -> AXUIElement? in
+            CFGetTypeID(item) == AXUIElementGetTypeID() ? (item as! AXUIElement) : nil
+        } ?? []
+        var scan = ButtonScan(budget: 5000)
+        for window in windows {
+            if let found = scanForPrompt(window, scan: &scan) {
+                return found.signature == prompt.signature ? found : nil
+            }
+            if scan.budget <= 0 { break }
+        }
+        return nil
+    }
+
+    /// The nearest AXButton above the element (three levels) and below it (breadth-first).
+    private func nearbyButtons(of element: AXUIElement) -> [AXUIElement] {
+        let button = kAXButtonRole as String
+        var list: [AXUIElement] = []
+        var node = element
+        for _ in 0..<3 {
+            guard let up = parent(of: node) else { break }
+            if role(up) == button { list.append(up); break }
+            node = up
+        }
+        var pending = children(of: element, attribute: kAXChildrenAttribute as String)
+        var budget = 40
+        while !pending.isEmpty, budget > 0 {
+            let child = pending.removeFirst()
+            budget -= 1
+            if role(child) == button { list.append(child); break }
+            pending += children(of: child, attribute: kAXChildrenAttribute as String)
+        }
+        return list
+    }
+
+    /// Makes the Claude app frontmost (and raises the button's window). Returns the app that was in
+    /// front before, if it had to change.
+    private func bringToFront(pid: pid_t, element: AXUIElement, log: inout [String]) -> NSRunningApplication? {
+        func frontPid() -> pid_t? {
+            DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        }
+        guard frontPid() != pid else {
+            log.append("  the Claude app is already in front")
+            return nil
+        }
+        let previous = DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication }
+        DispatchQueue.main.sync { _ = NSRunningApplication(processIdentifier: pid)?.activate() }
+        // Activation can be refused to an app that isn't active itself; Accessibility can still do it.
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetAttributeValue(appElement, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &value) == .success, let value,
+           CFGetTypeID(value) == AXUIElementGetTypeID() {
+            AXUIElementPerformAction(value as! AXUIElement, kAXRaiseAction as CFString)
+        }
+        usleep(400_000)
+        log.append("  brought the Claude app to the front (\(frontPid() == pid ? "it is" : "it still isn't"))")
+        return previous
+    }
+
+    /// Gives the front back to the app that had it before `bringToFront`.
+    private func restoreFront(_ previous: NSRunningApplication?) {
+        guard let previous, !previous.isTerminated else { return }
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(previous.processIdentifier),
+                                     kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    }
+
+    /// Clicks the middle of the element with the mouse, then puts the cursor back. Only when the
+    /// element is what the app shows at that point (on screen, not covered). True once clicked.
+    private func click(_ element: AXUIElement, pid: pid_t, log: inout [String]) -> Bool {
+        if actions(of: element).contains("AXScrollToVisible") {
+            AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
+            usleep(150_000)
+        }
+        guard let frame = frame(of: element), frame.width >= 2, frame.height >= 2 else {
+            log.append("  step 6 (mouse click): skipped, the button has no frame")
+            return false
+        }
+        // Global accessibility coordinates have their origin top-left, like CGEvent's.
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        var hit: AXUIElement?
+        let hitResult = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
+        var hitPid: pid_t = 0
+        if hitResult == .success, let hit { _ = AXUIElementGetPid(hit, &hitPid) }
+        guard let hit, hitPid == pid, isSelfOrInside(hit, element) else {
+            let what = hit.map { describe($0) } ?? "nothing (\(Self.name(hitResult)))"
+            log.append("  step 6 (mouse click): skipped, at \(Int(point.x)),\(Int(point.y)) is \(what) of pid \(hitPid)")
+            return false
+        }
+        guard let source = CGEventSource(stateID: .hidSystemState) else {
+            log.append("  step 6 (mouse click): skipped, no event source")
+            return false
+        }
+        let cursor = CGEvent(source: nil)?.location
+        func post(_ type: CGEventType, at location: CGPoint) {
+            guard let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                      mouseCursorPosition: location, mouseButton: .left) else { return }
+            if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: 1) }
+            event.post(tap: .cghidEventTap)
+        }
+        post(.mouseMoved, at: point)
+        usleep(60_000)
+        post(.leftMouseDown, at: point)
+        usleep(50_000)
+        post(.leftMouseUp, at: point)
+        usleep(80_000)
+        if let cursor { post(.mouseMoved, at: cursor) }
+        log.append("  step 6 (mouse click): clicked at \(Int(point.x)),\(Int(point.y))")
+        return true
+    }
+
+    /// Whether `hit` is `element` or inside it.
+    private func isSelfOrInside(_ hit: AXUIElement, _ element: AXUIElement) -> Bool {
+        var node: AXUIElement? = hit
+        var steps = 0
+        while let current = node, steps < 12 {
+            if CFEqual(current, element) { return true }
+            node = parent(of: current)
+            steps += 1
+        }
+        return false
+    }
+
+    private func role(_ element: AXUIElement) -> String {
+        string(element, kAXRoleAttribute as String) ?? "?"
+    }
+
+    private func actions(of element: AXUIElement) -> [String] {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success, let names else { return [] }
+        return (names as NSArray).compactMap { $0 as? String }
+    }
+
+    private func frame(of element: AXUIElement) -> CGRect? {
+        var position: CFTypeRef?
+        var size: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success,
+              let position, let size,
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+        else { return nil }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+        return CGRect(origin: origin, size: extent)
+    }
+
+    private func bool(_ element: AXUIElement, _ attribute: String) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        return CFBooleanGetValue((value as! CFBoolean))
+    }
+
+    /// Role, subrole, title, description, label, enabled, actions and frame of an element, for the log.
+    private func describe(_ element: AXUIElement) -> String {
+        func quoted(_ attribute: String) -> String {
+            let text = (string(element, attribute) ?? "").replacingOccurrences(of: "\n", with: "⏎")
+            return "\"" + (text.count > 60 ? String(text.prefix(60)) + "…" : text) + "\""
+        }
+        let subrole = string(element, kAXSubroleAttribute as String) ?? "-"
+        let enabled = bool(element, kAXEnabledAttribute as String).map { $0 ? "yes" : "no" } ?? "?"
+        let frameText = frame(of: element).map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" } ?? "?"
+        return "\(role(element))/\(subrole) title=\(quoted(kAXTitleAttribute as String))"
+            + " desc=\(quoted(kAXDescriptionAttribute as String)) label=\"\(buttonLabel(element))\""
+            + " enabled=\(enabled) actions=[\(actions(of: element).joined(separator: ","))] frame=\(frameText)"
+    }
+
+    private static func name(_ error: AXError) -> String {
+        switch error {
+        case .success: return "ok"
+        case .actionUnsupported: return "unsupported"
+        case .cannotComplete: return "cannot complete"
+        case .invalidUIElement: return "stale element"
+        case .attributeUnsupported: return "attribute unsupported"
+        case .notImplemented: return "not implemented"
+        case .apiDisabled: return "API disabled"
+        default: return "AXError \(error.rawValue)"
         }
     }
 
@@ -485,9 +813,14 @@ extension ClaudeDesktopWatcher {
 
     private func makePrompt(container: AXUIElement, members: [PromptButton]) -> ClaudeAppPrompt? {
         let ordered = Array(members.reversed())
-        guard let deny = ordered.first(where: { $0.kind == .deny }) else { return nil }
-        let allow = ordered.first { $0.kind == .allow }
-        let always = ordered.first { $0.kind == .allowAlways }
+        // Of several buttons of one kind, a real button over a menu item or radio button.
+        func pick(_ kind: PermissionButtonKind) -> PromptButton? {
+            let candidates = ordered.filter { $0.kind == kind }
+            return DesktopPermission.preferredIndex(roles: candidates.map { $0.role }).map { candidates[$0] }
+        }
+        guard let deny = pick(.deny) else { return nil }
+        let allow = pick(.allow)
+        let always = pick(.allowAlways)
         let labels = ordered.map { $0.label }
         let (root, texts) = nearbyTexts(container)
         let info = DesktopPermission.summary(texts: texts, buttonLabels: labels)

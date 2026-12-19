@@ -47,6 +47,10 @@ public enum DesktopPermission {
     ]
     /// Longer labels are sentences, not buttons.
     static let maxLabel = 120
+    /// Keyboard hints some buttons carry in their text ("Allow (Enter)", "Esc Deny"); dropped at either end.
+    static let keyHintWords: Set<String> = [
+        "enter", "return", "esc", "escape", "tab", "cmd", "ctrl", "shift", "alt", "opt",
+    ]
 
     /// Lower-cased words of a label: letters only, apostrophes dropped ("Don't" → "dont"), a leading
     /// "1." and keyboard hints ("⌘⏎", "(Y)") fall away.
@@ -60,8 +64,12 @@ public enum DesktopPermission {
     /// Sorts a button label (its title, description or value) into allow / always / deny / other.
     public static func classify(_ label: String) -> PermissionButtonKind {
         let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= maxLabel else { return .other }
+        // A question ("Allow Claude to run this command?") is the prompt's text, even inside a button.
+        guard !trimmed.isEmpty, trimmed.count <= maxLabel, !trimmed.hasSuffix("?") else { return .other }
         var list = words(trimmed)
+        // Key hints at either end: "Allow (Enter)", "Esc Deny", "Allow ⌘ Return".
+        while list.count > 1, let last = list.last, keyHintWords.contains(last) { list.removeLast() }
+        while list.count > 1, keyHintWords.contains(list[0]) { list.removeFirst() }
         // "Y Yes" / "N No" style shortcut letters in front of the label.
         if list.count > 1, list[0].count == 1, list[0] != "a" { list.removeFirst() }
         guard let first = list.first else { return .other }
@@ -80,6 +88,21 @@ public enum DesktopPermission {
         // "Für diese Sitzung erlauben": the allow word comes last.
         if saysAlways, list.contains(where: { allowWords.contains($0) && $0 != "si" }) { return .allowAlways }
         return .other
+    }
+
+    /// Which of several buttons of one kind to press, by their accessibility roles (document order):
+    /// a real button over a menu item, over a radio button (pressing a radio button only selects it);
+    /// the first of the best. nil for none.
+    public static func preferredIndex(roles: [String]) -> Int? {
+        func rank(_ role: String) -> Int {
+            switch role {
+            case "AXButton": return 0
+            case "AXMenuItem": return 1
+            case "AXRadioButton": return 2
+            default: return 3
+            }
+        }
+        return roles.indices.min { rank(roles[$0]) < rank(roles[$1]) }
     }
 
     /// A prompt needs a way to allow and a way to deny.

@@ -22,6 +22,26 @@ final class DesktopPermissionTests: XCTestCase {
         }
     }
 
+    func testKeyHintsAndQuestions() {
+        let cases: [(String, PermissionButtonKind)] = [
+            ("Allow (Enter)", .allow), ("Allow ⌘↵", .allow), ("Allow ↵", .allow), ("Allow ⌘ Return", .allow),
+            ("Yes, allow", .allow), ("Allow once ⌘⏎", .allow), ("Always allow (Tab)", .allowAlways),
+            ("Esc Deny", .deny), ("Deny (Esc)", .deny), ("Deny esc", .deny), ("Enter", .other), ("Esc", .other),
+            ("Allow Claude to run this command?", .other), ("Allow this edit?", .other), ("Allow?", .other),
+        ]
+        for (label, kind) in cases {
+            XCTAssertEqual(DesktopPermission.classify(label), kind, label)
+        }
+    }
+
+    func testPrefersRealButtons() {
+        XCTAssertEqual(DesktopPermission.preferredIndex(roles: ["AXRadioButton", "AXButton"]), 1)
+        XCTAssertEqual(DesktopPermission.preferredIndex(roles: ["AXMenuItem", "AXRadioButton", "AXButton", "AXButton"]), 2)
+        XCTAssertEqual(DesktopPermission.preferredIndex(roles: ["AXRadioButton", "AXMenuItem"]), 1)
+        XCTAssertEqual(DesktopPermission.preferredIndex(roles: ["AXButton", "AXButton"]), 0)
+        XCTAssertNil(DesktopPermission.preferredIndex(roles: []))
+    }
+
     func testNeedsAllowAndDeny() {
         XCTAssertTrue(DesktopPermission.isPrompt([.allow, .deny]))
         XCTAssertTrue(DesktopPermission.isPrompt([.other, .allowAlways, .deny]))
