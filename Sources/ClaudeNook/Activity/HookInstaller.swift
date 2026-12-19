@@ -35,9 +35,16 @@ enum HookInstaller {
         do {
             let current = try readSettings()
             let result = HookSettingsMerger.install(into: current, port: port)
+            let updating = HookSettingsMerger.isInstalled(current) && !HookSettingsMerger.isCurrent(current, port: port)
             let alert = NSAlert()
-            alert.messageText = "Add ClaudeNook hooks to Claude Code?"
-            alert.informativeText = """
+            alert.messageText = updating ? "Update ClaudeNook's hooks for Claude Code?"
+                : "Add ClaudeNook hooks to Claude Code?"
+            let why = updating
+                ? "The hooks in Claude Code's settings are from an older ClaudeNook. Without the update, "
+                    + "permission requests from your other Claude Code sessions don't reach the notch, and "
+                    + "little Claude can't tell when background tasks are running.\n\n"
+                : ""
+            alert.informativeText = why + """
             This adds one small hook to each of these events in \(settingsURL.path):
 
             \(result.added.joined(separator: ", "))
@@ -45,10 +52,10 @@ enum HookInstaller {
             Each hook only sends the event to ClaudeNook on this Mac (127.0.0.1:\(port)) and does nothing \
             if ClaudeNook isn't running. The PermissionRequest hook waits for you to approve or deny in the \
             notch (Claude Code asks as usual if ClaudeNook isn't running). Your other settings and hooks \
-            stay as they are. A backup is saved next to the file first. Running Claude Code sessions pick \
-            this up when they restart.
+            stay as they are. A backup is saved next to the file first. Running Claude Code sessions (in the \
+            terminal and in the Claude app) pick this up only when they restart.
             """
-            alert.addButton(withTitle: "Add Hooks")
+            alert.addButton(withTitle: updating ? "Update Hooks" : "Add Hooks")
             alert.addButton(withTitle: "Cancel")
             NSApp.activate(ignoringOtherApps: true)
             guard alert.runModal() == .alertFirstButtonReturn else { return false }

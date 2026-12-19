@@ -50,10 +50,12 @@ works from the terminal, the Claude desktop app's Code tab, and the notch chat i
 | Where you are | Awake | Working | Asleep |
 |---|---|---|---|
 | Desktop (no windows) | Cruises on his hoverboard, or hangs from the notch like a spider | Types on his laptop on the hoverboard | Naps on the hoverboard or on his thread |
-| Normal app window | Walks along the menu bar edge, on top of windows that reach it | Runs to the right of the notch and types | Curls up on the edge |
+| Normal app windows | Walks along the menu bar edge, hops between window tops, peers into windows, sometimes swings on a web | Runs to the right of the notch and types with both hands | Curls up on the edge or on a window |
 | Fullscreen app | Walks along the edge of the black strip | Sits and types | Sleeps on the edge |
 
-He also watches the chat while you type, and waves with a "!" when Claude needs your permission.
+His eyes follow your cursor, he watches the chat while you type, and he waves with a "!" when Claude
+needs your permission. While you play a game he puts on a headset and watches. He keeps working while
+Claude Code still has background tasks or subagents running.
 "Working" means Claude is thinking anywhere: Claude Code (through hooks), the notch chat, or (as an
 experiment) the Claude desktop app.
 
@@ -75,7 +77,8 @@ The closed notch shows a live activity while Claude works, plus volume, brightne
 5. Press **Install…** next to "Claude Code hooks", so little Claude reacts to Claude Code and approvals
    show in the notch. This adds a small hook to `~/.claude/settings.json`, after showing you what it
    adds, and keeps a backup. Restart running Claude Code sessions afterwards. If Settings says
-   "Outdated", press **Update…**.
+   "Outdated", press **Update…** (ClaudeNook also offers this at launch), then restart your Claude Code
+   sessions, both in the terminal and in the Claude app. Otherwise their permission requests don't reach the notch.
 
 [image description: the Settings window]
 

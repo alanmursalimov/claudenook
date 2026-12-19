@@ -7,13 +7,16 @@ public enum HookSettingsMerger {
     public static let marker = "# claudenook"
 
     /// Events we listen to, with the matcher each one needs (nil = no matcher field).
+    /// Adding one makes older installs "Outdated" (`isCurrent`), so Settings offers an update.
     public static let events: [(name: String, matcher: String?)] = [
         ("SessionStart", nil),
         ("UserPromptSubmit", nil),
         ("PreToolUse", "*"),
         ("PostToolUse", "*"),
+        ("PostToolUseFailure", "*"),
         ("Notification", nil),
         ("Stop", nil),
+        ("SubagentStart", nil),
         ("SubagentStop", nil),
         ("PreCompact", nil),
         ("SessionEnd", nil),

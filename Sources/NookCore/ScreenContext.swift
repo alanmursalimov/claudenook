@@ -104,4 +104,93 @@ public enum ScreenContextClassifier {
         }
         return merged
     }
+
+    /// Owners whose windows never hide a window top (overlays and system furniture).
+    static let transparentOwners: Set<String> = ["Window Server", "WindowManager", "Wallpaper"]
+
+    /// Tops of app windows lower down the screen that little Claude can stand on: the parts not hidden
+    /// by a window in front (`windows` is front to back, as `CGWindowListCopyWindowInfo` lists them),
+    /// with room above for him.
+    ///
+    /// - Parameters:
+    ///   - screen: the screen's frame in global CG coordinates (origin top-left).
+    ///   - menuBarHeight: height of the menu bar in points; windows right under it are `topSpans` instead.
+    ///   - clearance: room above the edge that must be free, in points.
+    ///   - minWidth: narrower visible pieces are left out.
+    ///   - bottomMargin: edges this close to the bottom of the screen (the Dock) are left out.
+    /// - Returns: perches in points from the screen's top-left corner, from the top down.
+    public static func perches(screen: CGRect,
+                               windows: [WindowSnapshot],
+                               menuBarHeight: Double,
+                               ownPID: Int32,
+                               clearance: Double = 30,
+                               minWidth: Double = 60,
+                               bottomMargin: Double = 90) -> [MascotPerch] {
+        let originX = Double(screen.minX), originY = Double(screen.minY)
+        let width = Double(screen.width)
+        let highest = menuBarHeight + clearance + 10
+        let lowest = Double(screen.height) - bottomMargin
+        let screenArea = Double(screen.width * screen.height)
+        var result: [MascotPerch] = []
+        for (index, window) in windows.enumerated() where isAppWindow(window, on: screen, ownPID: ownPID) {
+            let top = Double(window.bounds.minY) - originY
+            guard top >= highest, top <= lowest else { continue }
+            let left = max(0, Double(window.bounds.minX) - originX)
+            let right = min(width, Double(window.bounds.maxX) - originX)
+            guard left < right else { continue }
+            var pieces = [left...right]
+            for front in windows[..<index] {
+                guard front.alpha > 0.01, front.ownerPID != ownPID, front.layer >= 0 else { continue }
+                if let owner = front.ownerName, transparentOwners.contains(owner) { continue }
+                // Overlays across the whole screen above the windows (like this app's own) are see-through.
+                if front.layer > 0 && Double(front.bounds.width * front.bounds.height) >= screenArea * 0.9 { continue }
+                let frontTop = Double(front.bounds.minY) - originY
+                let frontBottom = Double(front.bounds.maxY) - originY
+                guard frontTop < top + 4, frontBottom > top - clearance else { continue }
+                let a = Double(front.bounds.minX) - originX, b = Double(front.bounds.maxX) - originX
+                pieces = pieces.flatMap { subtract(a...b, from: $0) }
+                if pieces.isEmpty { break }
+            }
+            for piece in pieces where piece.upperBound - piece.lowerBound >= minWidth {
+                result.append(MascotPerch(y: top, span: piece))
+            }
+        }
+        result.sort { $0.y != $1.y ? $0.y < $1.y : $0.span.lowerBound < $1.span.lowerBound }
+        return result
+    }
+
+    /// `range` without `cut`: nothing, one piece or two.
+    static func subtract(_ cut: ClosedRange<Double>, from range: ClosedRange<Double>) -> [ClosedRange<Double>] {
+        guard cut.upperBound > range.lowerBound, cut.lowerBound < range.upperBound else { return [range] }
+        var pieces: [ClosedRange<Double>] = []
+        if cut.lowerBound > range.lowerBound { pieces.append(range.lowerBound...cut.lowerBound) }
+        if cut.upperBound < range.upperBound { pieces.append(cut.upperBound...range.upperBound) }
+        return pieces
+    }
+}
+
+/// Tells whether an app is a game, from what its bundle says about itself.
+public enum GameDetector {
+    /// Game launchers: having one in front counts as gaming too.
+    public static let launcherBundleIDs: Set<String> = [
+        "com.valvesoftware.steam", "com.epicgames.epicgameslauncher", "com.gog.galaxy",
+    ]
+
+    /// `LSApplicationCategoryType` is games or one of its kinds (`public.app-category.action-games` …).
+    public static func isGameCategory(_ category: String?) -> Bool {
+        guard let category = category?.lowercased() else { return false }
+        return category == "public.app-category.games"
+            || (category.hasPrefix("public.app-category.") && category.hasSuffix("-games"))
+    }
+
+    /// - Parameters:
+    ///   - category: the bundle's `LSApplicationCategoryType`.
+    ///   - bundleID: the bundle identifier.
+    ///   - bundlePath: where the app is, to spot games installed through Steam.
+    public static func isGame(category: String?, bundleID: String?, bundlePath: String?) -> Bool {
+        if isGameCategory(category) { return true }
+        if let id = bundleID?.lowercased(), launcherBundleIDs.contains(id) { return true }
+        if let path = bundlePath?.lowercased(), path.contains("/steam/steamapps/") { return true }
+        return false
+    }
 }

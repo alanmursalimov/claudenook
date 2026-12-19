@@ -7,7 +7,7 @@ import NookCore
 /// Accessories (laptop, hoverboard) extend past the grid. Row 8 is the ground line.
 enum PixelSprite {
     enum Ink: Int, CaseIterable {
-        case body, shade, eye, laptop, screen, glow, board, cream, thread
+        case body, shade, eye, laptop, screen, glow, board, cream, thread, headset, led
     }
 
     struct Pixel {
@@ -27,6 +27,8 @@ enum PixelSprite {
         case .board: return Color(red: 0.23, green: 0.22, blue: 0.21)
         case .cream: return ClaudeTheme.cream
         case .thread: return ClaudeTheme.cream.opacity(0.7)
+        case .headset: return Color(white: 0.14)
+        case .led: return Color(red: 0.35, green: 0.85, blue: 0.95)
         }
     }
 
@@ -70,8 +72,13 @@ enum PixelSprite {
                 px += [Pixel(x: 12, y: r - 2, ink: .body), Pixel(x: 13, y: r - 3, ink: .body)]
             }
         case .typing:
-            px += [Pixel(x: 1, y: r, ink: .body), Pixel(x: 11, y: r, ink: .body), Pixel(x: 12, y: r, ink: .body)]
-            px.append(Pixel(x: 13, y: frame % 2 == 0 ? r + 1 : r, ink: .body))
+            // Both hands on the keyboard, taking turns: the near arm in front, the far one (shaded) behind it.
+            let nearDown = frame % 2 == 0
+            px += [Pixel(x: 11, y: r, ink: .body), Pixel(x: 12, y: r, ink: .body),
+                   Pixel(x: 13, y: nearDown ? r + 1 : r, ink: .body)]
+            px += [Pixel(x: 11, y: r - 1, ink: .shade), Pixel(x: 12, y: r - 1, ink: .shade),
+                   Pixel(x: 13, y: r - 1, ink: .shade), Pixel(x: 14, y: r, ink: .shade)]
+            if !nearDown { px.append(Pixel(x: 14, y: r + 1, ink: .shade)) }
         case .pump:
             // Running: one arm swings forward and up while the other swings back.
             if frame % 2 == 0 {
@@ -214,9 +221,22 @@ enum PixelSprite {
             let look = [-1, 0, 1, 0][Int(time * 1.6) % 4]
             body(drop: 0, look: look, eyes: eyes, arms: .down, frame: 0, into: &px)
             legs(.stand, into: &px)
-        case .jump:
+        case .jump, .hop:
             body(drop: 0, look: 1, eyes: .open, arms: .wave, frame: 1, into: &px)
             legs(.tucked, into: &px)
+        case .swing:
+            // One hand up on the web (the view draws it to col 13, row 0), legs trailing.
+            body(drop: 0, look: 1, eyes: .open, arms: .wave, frame: 1, into: &px)
+            legs(Int(time * 6) % 2 == 0 ? .tucked : .stride, into: &px)
+        case .peer:
+            // Crouched at the edge and leaning over, eyes down, running along the lines in the window below.
+            var figure: [Pixel] = []
+            let scan = [-1, 0, 1, -1][Int(time * 1.3) % 4]
+            body(drop: 1, look: scan, eyes: eyes, arms: .down, frame: 0, into: &figure)
+            for i in figure.indices where figure[i].ink == .eye { figure[i].y += 1 }
+            shift(&figure, dx: 1, rows: 1...4)
+            for col in [2, 4, 8, 10] { figure.append(Pixel(x: col, y: 7, ink: .body)) }
+            px += figure
         case .wave:
             body(drop: 0, look: 0, eyes: eyes, arms: .wave, frame: Int(time * 4), into: &px)
             legs(.stand, into: &px)
@@ -288,6 +308,53 @@ enum PixelSprite {
         return px
     }
 
+    // MARK: Extras
+
+    /// The body's top row and its leftmost column (the head moves with leaning and crouching).
+    private static func headTop(_ px: [Pixel]) -> (x: Int, y: Int)? {
+        var rows: [Int: (count: Int, minX: Int)] = [:]
+        for pixel in px where pixel.ink == .body {
+            let row = rows[pixel.y] ?? (0, Int.max)
+            rows[pixel.y] = (row.count + 1, min(row.minX, pixel.x))
+        }
+        guard let top = rows.filter({ $0.value.count >= 7 }).min(by: { $0.key < $1.key }) else { return nil }
+        return (top.value.minX, top.key)
+    }
+
+    /// Moves open eyes to look `dx` columns sideways (in sprite columns, facing right) and `dy` rows up or down.
+    private static func look(_ px: inout [Pixel], dx: Int, dy: Int) {
+        let eyes = px.indices.filter { px[$0].ink == .eye }
+        guard eyes.count == 4, let head = headTop(px), let leftEye = eyes.map({ px[$0].x }).min() else { return }
+        // Eyes sit at columns 4 + look and 8 + look of a body starting at column 2.
+        let current = leftEye - (head.x + 2)
+        let shift = max(-1, min(1, dx)) - current
+        for i in eyes {
+            px[i].x += shift
+            px[i].y += max(-1, min(1, dy))
+        }
+    }
+
+    /// A gaming headset: a band over his head and cups on both sides, with a light on each.
+    private static func headset(_ px: inout [Pixel]) {
+        guard let head = headTop(px) else { return }
+        let (x0, y0) = head
+        for col in x0...(x0 + 8) { px.append(Pixel(x: col, y: y0 - 1, ink: .headset)) }
+        for side in [x0 - 1, x0 + 9] {
+            px.append(Pixel(x: side, y: y0, ink: .headset))
+            px.append(Pixel(x: side, y: y0 + 1, ink: .led))
+            px.append(Pixel(x: side, y: y0 + 2, ink: .headset))
+        }
+    }
+
+    /// The hoverboard with his closed laptop on it, without him (it flies off or comes to pick him up).
+    static func drawBoard(in ctx: GraphicsContext, at anchor: CGPoint, pixel p: CGFloat, facing: Int,
+                          time: Double, opacity: Double = 1) {
+        var px: [Pixel] = []
+        laptopClosed(baseRow: 7, into: &px)
+        hoverboard(frame: Int(time * 8), into: &px)
+        render(px, in: ctx, at: anchor, pixel: p, facing: facing, upsideDown: false, opacity: opacity)
+    }
+
     // MARK: Drawing
 
     /// Draws the sprite.
@@ -295,10 +362,23 @@ enum PixelSprite {
     ///   - anchor: right side up: the ground point under his feet (bottom of row 7) at the body's center.
     ///             Upside down: the point his legs hang from (top of row 7 after flipping).
     ///   - pixel: point size of one pixel.
+    ///   - gaze: where his eyes look on screen (right side up only); nil leaves them as the pose has them.
+    ///   - headset: wearing the gaming headset.
     static func draw(_ pose: MascotPose, in ctx: GraphicsContext, at anchor: CGPoint, pixel p: CGFloat,
                      facing: Int, time: Double, upsideDown: Bool = false,
-                     progress: Double = 0, nodding: Bool = false) {
-        let pixels = pixels(for: pose, time: time, progress: progress, nodding: nodding)
+                     progress: Double = 0, nodding: Bool = false,
+                     gaze: MascotGaze? = nil, headset wearsHeadset: Bool = false) {
+        var pixels = pixels(for: pose, time: time, progress: progress, nodding: nodding)
+        if let gaze, !upsideDown {
+            // Sprite columns face right; mirrored when he faces left.
+            look(&pixels, dx: gaze.dx * (facing >= 0 ? 1 : -1), dy: gaze.dy)
+        }
+        if wearsHeadset { headset(&pixels) }
+        render(pixels, in: ctx, at: anchor, pixel: p, facing: facing, upsideDown: upsideDown)
+    }
+
+    private static func render(_ pixels: [Pixel], in ctx: GraphicsContext, at anchor: CGPoint, pixel p: CGFloat,
+                               facing: Int, upsideDown: Bool, opacity: Double = 1) {
         var paths: [Ink: Path] = [:]
         for pixel in pixels {
             let col = facing >= 0 ? pixel.x : (gridWidth - 1 - pixel.x)
@@ -312,7 +392,7 @@ enum PixelSprite {
             paths[pixel.ink, default: Path()].addRect(CGRect(x: x, y: y, width: p, height: p))
         }
         for ink in Ink.allCases {
-            if let path = paths[ink] { ctx.fill(path, with: .color(color(ink))) }
+            if let path = paths[ink] { ctx.fill(path, with: .color(color(ink).opacity(opacity))) }
         }
     }
 

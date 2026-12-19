@@ -4,7 +4,8 @@ import NookCore
 
 /// Experimental: tells whether the Claude desktop app is generating a reply, by looking for its
 /// "Stop" button through the Accessibility API. Needs Accessibility permission and may break when
-/// the app's interface changes. Keeps showing "busy" while the app's window is on another desktop.
+/// the app's interface changes. Keeps showing "busy" while the app's window is on another desktop or
+/// closed, and while a busy view (a Code session, a chat) is off screen because you switched to another.
 final class ClaudeDesktopWatcher {
     static let bundleIDs = ["com.anthropic.claudefordesktop", "com.anthropic.claude"]
 
@@ -13,7 +14,8 @@ final class ClaudeDesktopWatcher {
     private let queue = DispatchQueue(label: "claudenook.desktop-watcher", qos: .utility)
     private var lastBusy = false
     private var primed = Set<pid_t>()
-    /// Two misses in a row before going idle; keeps the last state while the window is on another Space.
+    /// Two misses in a row before going idle; keeps the last state while the window is on another Space,
+    /// closed, or showing another view than the busy one.
     private var filter = DesktopBusyFilter()
     /// The composer: the container the stop (or send) button was last found in. Searched first, so
     /// most polls don't have to walk the whole conversation.
@@ -73,15 +75,13 @@ final class ClaudeDesktopWatcher {
         }
 
         var value: CFTypeRef?
-        let error = AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value)
+        AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value)
         let windows = (value as? [AnyObject])?.map { $0 as! AXUIElement } ?? []
         if windows.isEmpty {
             // kAXWindows only lists windows on the current Space: after switching desktops (or with
-            // the app fullscreen elsewhere) it's empty although the app keeps working. Keep the last
-            // state then, unless the app really has no window left.
-            let axFailed = error != .success && error != .noValue
-            let elsewhere = axFailed || Self.hasWindowsElsewhere(pid)
-            observe(elsewhere ? .hidden : .idle)
+            // the app fullscreen elsewhere) it's empty although the app keeps working. A closed window
+            // doesn't stop a running Code session either. Keep the last state until we can look again.
+            observe(.hidden)
             return
         }
 
@@ -90,12 +90,12 @@ final class ClaudeDesktopWatcher {
         pollCount += 1
         if let anchor, string(anchor, kAXRoleAttribute as String) != nil {
             var budget = 600
-            if findStop(anchor, depth: 0, budget: &budget) != nil {
-                observe(.busy)
+            if let button = findStop(anchor, depth: 0, budget: &budget) {
+                observe(.busy, views: viewKey(of: button).map { [$0] } ?? [])
                 return
             }
             if pollCount % 4 != 0 {
-                observe(.idle)
+                observe(.idle, views: visibleViews(near: anchor, windows: windows))
                 return
             }
         }
@@ -104,13 +104,65 @@ final class ClaudeDesktopWatcher {
         for window in windows {
             if let button = findStop(window, depth: 0, budget: &budget) {
                 anchor = composer(around: button)
-                observe(.busy)
+                observe(.busy, views: viewKey(of: button).map { [$0] } ?? [])
                 return
             }
         }
         if let sendButton { anchor = composer(around: sendButton) }
         sendButton = nil
-        observe(.idle)
+        let shown = anchor.flatMap { string($0, kAXRoleAttribute as String) != nil ? $0 : nil }
+        observe(.idle, views: visibleViews(near: shown, windows: windows))
+    }
+
+    /// Every view on screen: the composer's page, plus each page (web area) in the windows, found
+    /// breadth-first a few levels below the window without walking into them.
+    private func visibleViews(near anchor: AXUIElement?, windows: [AXUIElement]) -> [String] {
+        var keys: [String] = []
+        if let key = viewKey(of: anchor) { keys.append(key) }
+        var queue = windows
+        var budget = 400
+        while !queue.isEmpty, budget > 0 {
+            let element = queue.removeFirst()
+            budget -= 1
+            guard let role = string(element, kAXRoleAttribute as String) else { continue }
+            if role == "AXWebArea" {
+                if let url = pageURL(element), let key = DesktopBusyFilter.viewKey(forURL: url), !keys.contains(key) {
+                    keys.append(key)
+                }
+                continue
+            }
+            if Self.leafRoles.contains(role) || role == (kAXButtonRole as String) { continue }
+            queue += children(of: element, attribute: kAXChildrenAttribute as String)
+        }
+        return keys
+    }
+
+    /// Which part of the app (the chats, the Code tab, ...) an element is in, from the URL of the page
+    /// around it. nil when it can't be told; the filter then just counts misses.
+    private func viewKey(of element: AXUIElement?) -> String? {
+        var node = element
+        var steps = 0
+        while let current = node, steps < 80 {
+            if string(current, kAXRoleAttribute as String) == "AXWebArea" {
+                guard let url = pageURL(current) else { return nil }
+                return DesktopBusyFilter.viewKey(forURL: url)
+            }
+            node = parent(of: current)
+            steps += 1
+        }
+        return nil
+    }
+
+    private func pageURL(_ webArea: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(webArea, "AXURL" as CFString, &value) == .success, let value {
+            if CFGetTypeID(value) == CFURLGetTypeID() {
+                return CFURLGetString((value as! CFURL)) as String
+            }
+            if let text = value as? String, !text.isEmpty { return text }
+        }
+        if let document = string(webArea, "AXDocument"), !document.isEmpty { return document }
+        return nil
     }
 
     private func composer(around button: AXUIElement) -> AXUIElement? {
@@ -144,21 +196,6 @@ final class ClaudeDesktopWatcher {
         return nil
     }
 
-    /// Whether the app has a real window somewhere, e.g. on another desktop. Window owner and
-    /// bounds don't need Screen Recording permission.
-    private static func hasWindowsElsewhere(_ pid: pid_t) -> Bool {
-        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] else { return false }
-        return list.contains { info in
-            guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
-                  (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary)
-            else { return false }
-            return rect.width >= 300 && rect.height >= 200
-        }
-    }
-
     private func parent(of element: AXUIElement) -> AXUIElement? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &value) == .success,
@@ -179,8 +216,8 @@ final class ClaudeDesktopWatcher {
         return array.map { $0 as! AXUIElement }
     }
 
-    private func observe(_ observation: DesktopBusyFilter.Observation) {
-        report(filter.observe(observation, at: Date()))
+    private func observe(_ observation: DesktopBusyFilter.Observation, views: [String] = []) {
+        report(filter.observe(observation, views: views, at: Date()))
     }
 
     private func report(_ busy: Bool) {

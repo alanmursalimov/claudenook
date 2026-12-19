@@ -106,7 +106,7 @@ struct SettingsView: View {
                     }
                 }
                 if model.hooksNeedUpdate {
-                    Text("Update adds approve / deny for Claude Code's permission requests in the notch.")
+                    Text("Update so permission requests from every Claude Code session show in the notch, and little Claude keeps working while background tasks and subagents run. Restart running sessions afterwards.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 LabeledContent("Local port") {

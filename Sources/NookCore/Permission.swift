@@ -15,6 +15,8 @@ public struct PermissionRequestInfo: Equatable, Sendable {
     public let description: String?
     /// `permission_suggestions` exactly as Claude Code sent them (a JSON array), for "Always allow".
     public let suggestions: Data?
+    /// Set when a subagent asks.
+    public let agentId: String?
 
     public var hasAlwaysOption: Bool { suggestions != nil }
 
@@ -27,7 +29,7 @@ public struct PermissionRequestInfo: Equatable, Sendable {
     }
 
     public init(sessionId: String, cwd: String?, toolName: String, mcpServer: String? = nil, title: String,
-                detail: String, description: String? = nil, suggestions: Data? = nil) {
+                detail: String, description: String? = nil, suggestions: Data? = nil, agentId: String? = nil) {
         self.sessionId = sessionId
         self.cwd = cwd
         self.toolName = toolName
@@ -36,6 +38,7 @@ public struct PermissionRequestInfo: Equatable, Sendable {
         self.detail = detail
         self.description = description
         self.suggestions = suggestions
+        self.agentId = agentId
     }
 
     static let maxDetail = 4000
@@ -81,7 +84,8 @@ public struct PermissionRequestInfo: Equatable, Sendable {
 
         return PermissionRequestInfo(sessionId: sessionId, cwd: cwd, toolName: tool, mcpServer: server,
                                      title: title, detail: detail, description: description,
-                                     suggestions: suggestions)
+                                     suggestions: suggestions,
+                                     agentId: (json["agent_id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
     }
 
     private static func describe(tool: String, input: [String: Any], server: String?,

@@ -21,6 +21,8 @@ enum SettingsKey {
     static let calendarSource = "calendarSource"
     /// Code chat reasoning effort: "" (Default), "low", "medium", "high", "xhigh" or "max".
     static let chatEffort = "chatEffort"
+    /// The hook set we last offered to update an outdated install to (asked once per version).
+    static let hooksUpdateOffered = "hooksUpdateOffered"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -204,6 +206,7 @@ final class AppModel: ObservableObject {
 
         applySettings()
         recheckHooks()
+        offerHookUpdateIfNeeded()
 
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
@@ -269,6 +272,22 @@ final class AppModel: ObservableObject {
         if needsUpdate != hooksNeedUpdate { hooksNeedUpdate = needsUpdate }
     }
 
+    /// Hooks from an older version miss events other sessions need (their permission requests, background
+    /// work), and only Settings says so. Offer the update once per hook version; the installer still asks.
+    private func offerHookUpdateIfNeeded() {
+        guard hooksInstalled, hooksNeedUpdate else { return }
+        let port = hookPort
+        let signature = HookSettingsMerger.events.map { $0.name }.joined(separator: ",") + "|"
+            + HookSettingsMerger.command(port: port) + "|" + HookSettingsMerger.permissionCommand(port: port)
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: SettingsKey.hooksUpdateOffered) != signature else { return }
+        defaults.set(signature, forKey: SettingsKey.hooksUpdateOffered)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.hooksNeedUpdate else { return }
+            self.installHooks()
+        }
+    }
+
     // MARK: Permission requests
 
     private func receivePermission(_ id: UUID, _ info: PermissionRequestInfo,
@@ -284,7 +303,7 @@ final class AppModel: ObservableObject {
         if permissions.isEmpty { permissionShownAt = Date() }
         permissions.append(PendingPermission(id: id, info: info, respond: respond, receivedAt: Date(),
                                              fromNotchChat: fromNotchChat))
-        tracker.apply(HookEvent(kind: .permissionRequest(nil), sessionId: info.sessionId, cwd: info.cwd), at: Date())
+        tracker.apply(HookEvent(kind: .permissionRequest(nil), sessionId: info.sessionId, cwd: info.cwd, agentId: info.agentId), at: Date())
         refresh()
         notch.showPermissions()
         DispatchQueue.main.asyncAfter(deadline: .now() + permissionTimeout) { [weak self] in
@@ -305,10 +324,10 @@ final class AppModel: ObservableObject {
         let info = pending.info
         switch decision {
         case .allow, .allowAlways:
-            tracker.apply(HookEvent(kind: .permissionAnswered(info.toolName), sessionId: info.sessionId, cwd: info.cwd), at: Date())
+            tracker.apply(HookEvent(kind: .permissionAnswered(info.toolName), sessionId: info.sessionId, cwd: info.cwd, agentId: info.agentId), at: Date())
         case .deny:
             // The tool won't run (no PostToolUse), and Claude carries on with the refusal.
-            tracker.apply(HookEvent(kind: .toolFinished(info.toolName), sessionId: info.sessionId, cwd: info.cwd), at: Date())
+            tracker.apply(HookEvent(kind: .toolFinished(info.toolName), sessionId: info.sessionId, cwd: info.cwd, agentId: info.agentId), at: Date())
         case .passToTerminal:
             break // Still waiting, now in the terminal.
         }

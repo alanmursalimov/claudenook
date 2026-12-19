@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 import NookCore
 
-/// Owns the transparent, click-through window across the top of the screen where little Claude lives.
+/// Owns the transparent, click-through window over the screen where little Claude lives
+/// (all of it: he hops down onto windows lower down and swings on his web).
 final class MascotController: ObservableObject {
     struct Layout: Equatable {
         var width: CGFloat = 1440
@@ -12,14 +13,14 @@ final class MascotController: ObservableObject {
         var stripHeight: CGFloat = 0
     }
 
-    static let windowHeight: CGFloat = 170
-
     @Published private(set) var state = MascotState(x: 300)
     @Published private(set) var context: ScreenContext = .windowed
     @Published private(set) var layout = Layout()
     @Published private(set) var opacity: Double = 0
     @Published private(set) var time: Double = 0
     @Published var pixel: CGFloat = 2
+    /// The mouse pointer, in points from the screen's top-left corner.
+    @Published private(set) var cursor: MascotPoint?
 
     /// Read every frame.
     var activityProvider: () -> Activity = { .idle }
@@ -38,6 +39,12 @@ final class MascotController: ObservableObject {
     private var observers: [NSObjectProtocol] = []
     /// Tops of windows right under the menu bar (screen x from the left edge), from the last context check.
     private var windowTops: [ClosedRange<Double>] = []
+    /// Visible tops of windows lower down, from the last context check.
+    private var perches: [MascotPerch] = []
+    /// The app in front is a game, from the last context check.
+    private var gaming = false
+    /// Whether each app (by process id) is a game: reading its Info.plist once is enough.
+    private var gameCache: [pid_t: Bool] = [:]
 
     var currentActivity: Activity { activityProvider() }
 
@@ -98,8 +105,7 @@ final class MascotController: ObservableObject {
     func relayout(_ geometry: NotchGeometry) {
         self.geometry = geometry
         let frame = geometry.screenFrame
-        panel?.setFrame(NSRect(x: frame.minX, y: frame.maxY - Self.windowHeight,
-                               width: frame.width, height: Self.windowHeight), display: true)
+        panel?.setFrame(frame, display: true)
         var notch: CGRect?
         if geometry.hasNotch {
             let r = geometry.notchRect
@@ -124,8 +130,18 @@ final class MascotController: ObservableObject {
         case .windowed: ground = windowTops
         case .desktop: ground = []
         }
+        let menuBar = Double(layout.menuBarHeight), strip = Double(layout.stripHeight)
+        let spriteHeight = Double(PixelSprite.gridHeight) * Double(pixel)
+        let mouse = NSEvent.mouseLocation
+        let screen = geometry.screenFrame
+        let pointer = MascotPoint(x: Double(mouse.x - screen.minX), y: Double(screen.maxY - mouse.y))
+        if pointer != cursor { cursor = pointer }
         let world = MascotWorld(width: width, notch: notchRange, context: context, activity: activityProvider(),
-                                attention: attentionProvider(), ground: ground)
+                                attention: attentionProvider(), ground: ground,
+                                perches: context == .windowed ? perches : [],
+                                edgeY: context == .fullscreen ? strip : menuBar,
+                                hoverY: max(menuBar, strip) + 8 + spriteHeight,
+                                cursor: pointer, gaming: gaming)
         brain.halfWidth = Double(pixel) * 7
         brain.step(dt: dt, world: world, rng: &rng)
         state = brain.state
@@ -163,6 +179,9 @@ final class MascotController: ObservableObject {
             windows: windows, ownPID: ownPID)
         windowTops = ScreenContextClassifier.topSpans(
             screen: screenCG, windows: windows, menuBarHeight: Double(geometry.menuBarHeight), ownPID: ownPID)
+        perches = ScreenContextClassifier.perches(
+            screen: screenCG, windows: windows, menuBarHeight: Double(geometry.menuBarHeight), ownPID: ownPID)
+        gaming = frontmostIsGame()
         let roam = UserDefaults.standard.double(forKey: SettingsKey.mascotRoam)
         brain.roam = roam > 0 ? roam : 300
 
@@ -173,6 +192,19 @@ final class MascotController: ObservableObject {
                 withAnimation(.easeIn(duration: 0.45)) { self?.opacity = 1 }
             }
         }
+    }
+
+    /// The app in front is a game (its Info.plist says so, or it is a launcher or a Steam game).
+    private func frontmostIsGame() -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return false }
+        let pid = app.processIdentifier
+        if let known = gameCache[pid] { return known }
+        let url = app.bundleURL
+        let category = url.flatMap { Bundle(url: $0)?.infoDictionary?["LSApplicationCategoryType"] as? String }
+        let game = GameDetector.isGame(category: category, bundleID: app.bundleIdentifier, bundlePath: url?.path)
+        if gameCache.count > 200 { gameCache.removeAll() }
+        gameCache[pid] = game
+        return game
     }
 
     /// The frontmost app's focused window is in macOS fullscreen on this screen (needs Accessibility).
@@ -222,6 +254,7 @@ struct MascotView: View {
         let alert = controller.currentActivity == .waiting
         let spriteHeight = CGFloat(PixelSprite.gridHeight) * p
         let context = controller.context
+        let headset = state.headset
 
         if pose.isHanging {
             let top = layout.notch?.maxY ?? layout.menuBarHeight
@@ -233,7 +266,8 @@ struct MascotView: View {
             line.move(to: CGPoint(x: x, y: top))
             line.addLine(to: CGPoint(x: attach.x, y: attach.y + p))
             ctx.stroke(line, with: .color(ClaudeTheme.cream.opacity(0.65)), lineWidth: max(1, p * 0.45))
-            PixelSprite.draw(pose, in: ctx, at: attach, pixel: p, facing: state.facing, time: t, upsideDown: true)
+            PixelSprite.draw(pose, in: ctx, at: attach, pixel: p, facing: state.facing, time: t, upsideDown: true,
+                             headset: headset)
             let bottom = CGPoint(x: attach.x, y: attach.y + spriteHeight)
             if pose == .hangSleep { PixelSprite.drawZzz(in: ctx, head: CGPoint(x: bottom.x, y: bottom.y + p * 8), pixel: p, time: t) }
             if alert { PixelSprite.drawAlert(in: ctx, head: CGPoint(x: bottom.x, y: bottom.y + p * 10), pixel: p, time: t, facing: state.facing) }
@@ -249,14 +283,22 @@ struct MascotView: View {
         let bob = CGFloat(sin(t * bobSpeed)) * p
         let hover = max(layout.menuBarHeight, layout.stripHeight) + 8 + spriteHeight + bob
 
+        if pose.isTraveling, let travel = state.travel {
+            drawTravel(travel, in: ctx, hover: hover, alert: alert)
+            return
+        }
+
         if pose.isOnEdge && ceiling {
             PixelSprite.draw(pose, in: ctx, at: CGPoint(x: x, y: 0), pixel: p, facing: state.facing,
-                             time: t, upsideDown: true, nodding: state.typing)
+                             time: t, upsideDown: true, nodding: state.typing, headset: headset)
             return
         }
 
         let feet: CGFloat
-        if pose.isOnEdge {
+        if let y = state.feetY {
+            // On a window top lower down (or rising from it on the board).
+            feet = CGFloat(y) - CGFloat(state.lift)
+        } else if pose.isOnEdge {
             feet = edge - CGFloat(state.lift)
         } else {
             // Getting on or off the board slides between the two heights, so nothing jumps.
@@ -265,24 +307,64 @@ struct MascotView: View {
             feet = ground + (hover - ground) * air
         }
         let anchor = CGPoint(x: x, y: feet)
+        var gaze: MascotGaze?
+        if MascotGaze.follows(pose), let cursor = controller.cursor {
+            // His eyes follow the mouse pointer.
+            gaze = MascotGaze.toward(cursor, from: MascotPoint(x: Double(x), y: Double(feet - spriteHeight * 0.75)))
+        }
         PixelSprite.draw(pose, in: ctx, at: anchor, pixel: p, facing: state.facing, time: t,
-                         progress: state.progress, nodding: state.typing)
+                         progress: state.progress, nodding: state.typing, gaze: gaze, headset: headset)
         let seated: Set<MascotPose> = [.sit, .type, .sleep, .hoverType, .hoverSleep]
-        let head = CGPoint(x: x, y: anchor.y - spriteHeight + (seated.contains(pose) ? 2 * p : 0))
+        let crouch: CGFloat = seated.contains(pose) ? 2 * p : (pose == .peer ? p : 0)
+        let head = CGPoint(x: x, y: anchor.y - spriteHeight + crouch)
         if pose.isAsleep { PixelSprite.drawZzz(in: ctx, head: head, pixel: p, time: t) }
         if alert { PixelSprite.drawAlert(in: ctx, head: head, pixel: p, time: t, facing: state.facing) }
     }
 
+    /// A hop or a web swing: him in the air, the web up to the menu bar edge, and the board if it is involved.
+    private func drawTravel(_ travel: MascotTravel, in ctx: GraphicsContext, hover: CGFloat, alert: Bool) {
+        let state = controller.state
+        let p = controller.pixel
+        let t = controller.time
+        let x = CGFloat(state.x)
+        let feet = CGFloat(state.feetY ?? travel.from.y)
+        let progress = state.progress
+        let facing = state.facing >= 0 ? 1 : -1
+
+        if let web = travel.anchor {
+            // From the menu bar edge to his raised hand (sprite column 13, row 0).
+            var line = Path()
+            line.move(to: CGPoint(x: CGFloat(web.x), y: CGFloat(web.y)))
+            line.addLine(to: CGPoint(x: x + CGFloat(facing) * 7 * p, y: feet - 8 * p))
+            ctx.stroke(line, with: .color(ClaudeTheme.cream.opacity(0.75)), lineWidth: max(1, p * 0.45))
+        }
+
+        // The board keeps pace under him, zooms off ahead when he jumps off, or swoops in to pick him up.
+        let fromBoard = travel.start == .board, toBoard = travel.end == .board
+        let span = CGFloat(travel.to.x - travel.from.x)
+        if fromBoard && toBoard {
+            PixelSprite.drawBoard(in: ctx, at: CGPoint(x: CGFloat(travel.from.x) + span * CGFloat(progress), y: hover),
+                                  pixel: p, facing: facing, time: t)
+        } else if fromBoard && progress < 0.5 {
+            let boardX = CGFloat(travel.from.x) + CGFloat(facing) * CGFloat(progress) * 500
+            PixelSprite.drawBoard(in: ctx, at: CGPoint(x: boardX, y: hover), pixel: p, facing: facing, time: t,
+                                  opacity: 1 - progress * 2)
+        } else if toBoard && progress > 0.5 {
+            let boardX = CGFloat(travel.to.x) - CGFloat(facing) * CGFloat(1 - progress) * 500
+            PixelSprite.drawBoard(in: ctx, at: CGPoint(x: boardX, y: hover), pixel: p, facing: facing, time: t,
+                                  opacity: (progress - 0.5) * 2)
+        }
+
+        PixelSprite.draw(state.pose, in: ctx, at: CGPoint(x: x, y: feet), pixel: p, facing: state.facing, time: t,
+                         progress: progress, headset: state.headset)
+        if alert {
+            let head = CGPoint(x: x, y: feet - CGFloat(PixelSprite.gridHeight) * p)
+            PixelSprite.drawAlert(in: ctx, head: head, pixel: p, time: t, facing: state.facing)
+        }
+    }
+
     /// 0 on the edge, 1 at hover height.
     static func airborne(_ pose: MascotPose, progress: Double) -> CGFloat {
-        func ease(_ v: Double) -> CGFloat {
-            let c = min(1, max(0, v))
-            return CGFloat(c * c * (3 - 2 * c))
-        }
-        switch pose {
-        case .boardUp: return progress < 0.55 ? 0 : ease((progress - 0.55) / 0.45)
-        case .boardDown: return progress < 0.45 ? 1 - ease(progress / 0.45) : 0
-        default: return pose.isOnEdge ? 0 : 1
-        }
+        CGFloat(pose.airLift(progress: progress))
     }
 }

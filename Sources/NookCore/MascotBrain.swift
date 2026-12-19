@@ -9,6 +9,10 @@ public enum MascotPose: String, Sendable, CaseIterable {
     case boardUp, boardDown
     // Desktop: hanging from the notch like a spider.
     case hangDrop, hang, hangSleep, hangClimb
+    /// Crouched at the edge, reading what is in the window below.
+    case peer
+    /// Hopping between window tops, or swinging on a web from the menu bar edge.
+    case hop, swing
 
     public var isHanging: Bool {
         switch self {
@@ -28,9 +32,14 @@ public enum MascotPose: String, Sendable, CaseIterable {
         self == .boardUp || self == .boardDown
     }
 
-    /// Standing on an edge (not flying, hanging or getting on or off the board).
+    /// In the air between two places (see `MascotTravel`).
+    public var isTraveling: Bool {
+        self == .hop || self == .swing
+    }
+
+    /// Standing on an edge (not flying, hanging, hopping or getting on or off the board).
     public var isOnEdge: Bool {
-        !isHanging && !isHover && !isBoarding
+        !isHanging && !isHover && !isBoarding && !isTraveling
     }
 
     public var isAsleep: Bool {
@@ -58,6 +67,146 @@ public enum MascotPose: String, Sendable, CaseIterable {
         case .hoverWatch: return .watch
         case .hoverCruise: return .walk
         default: return self
+        }
+    }
+
+    /// How far up from the edge to the hoverboard he is: 0 on the edge, 1 on the board
+    /// (getting on or off slides between the two, so nothing jumps).
+    public func airLift(progress: Double) -> Double {
+        func ease(_ v: Double) -> Double {
+            let c = min(1, max(0, v))
+            return c * c * (3 - 2 * c)
+        }
+        switch self {
+        case .boardUp: return progress < 0.55 ? 0 : ease((progress - 0.55) / 0.45)
+        case .boardDown: return progress < 0.45 ? 1 - ease(progress / 0.45) : 0
+        default: return isHover ? 1 : 0
+        }
+    }
+}
+
+/// A point on screen, in points from the top-left corner.
+public struct MascotPoint: Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
+/// The top edge of a window lower down the screen, with room above it to stand.
+public struct MascotPerch: Equatable, Sendable {
+    /// The edge's distance from the top of the screen, in points.
+    public var y: Double
+    /// Its visible stretch, in points from the screen's left edge.
+    public var span: ClosedRange<Double>
+
+    public init(y: Double, span: ClosedRange<Double>) {
+        self.y = y
+        self.span = span
+    }
+}
+
+/// What he stands on.
+public enum MascotFooting: Equatable, Sendable {
+    /// The main edge: the bottom of the menu bar (over a window) or of the black strip.
+    case edge
+    /// A window top lower down, at this distance from the top of the screen.
+    case perch(Double)
+    /// The hoverboard.
+    case board
+}
+
+/// A hop or a web swing from one place to another.
+public struct MascotTravel: Equatable, Sendable {
+    public var from: MascotPoint
+    public var to: MascotPoint
+    public var start: MascotFooting
+    public var end: MascotFooting
+    /// Where the web is attached (swings only).
+    public var anchor: MascotPoint?
+    /// Highest point of a hop (the smallest y).
+    public var apex: Double
+    /// What to do after landing; nil carries on wandering.
+    public var then: MascotPose?
+
+    public init(from: MascotPoint, to: MascotPoint, start: MascotFooting, end: MascotFooting,
+                anchor: MascotPoint? = nil, apex: Double = 0, then: MascotPose? = nil) {
+        self.from = from
+        self.to = to
+        self.start = start
+        self.end = end
+        self.anchor = anchor
+        self.apex = apex
+        self.then = then
+    }
+
+    /// Where his feet are at `progress` (0...1).
+    /// Hops fly like a thrown ball through `apex`; swings swing like a pendulum around `anchor`.
+    public func position(at progress: Double) -> MascotPoint {
+        let s = min(1, max(0, progress))
+        if let anchor {
+            // Slow at both ends, fastest at the bottom.
+            let e = (1 - cos(Double.pi * s)) / 2
+            let a0 = atan2(from.x - anchor.x, from.y - anchor.y)
+            let a1 = atan2(to.x - anchor.x, to.y - anchor.y)
+            let r0 = ((from.x - anchor.x) * (from.x - anchor.x) + (from.y - anchor.y) * (from.y - anchor.y)).squareRoot()
+            let r1 = ((to.x - anchor.x) * (to.x - anchor.x) + (to.y - anchor.y) * (to.y - anchor.y)).squareRoot()
+            let angle = a0 + (a1 - a0) * e
+            let r = r0 + (r1 - r0) * e
+            let x = min(max(anchor.x + r * sin(angle), min(from.x, to.x)), max(from.x, to.x))
+            return MascotPoint(x: x, y: anchor.y + r * cos(angle))
+        }
+        let x = from.x + (to.x - from.x) * s
+        let rise = max(0, from.y - apex), fall = max(0, to.y - apex)
+        let up = rise.squareRoot(), down = fall.squareRoot()
+        // Rising and falling take time like under gravity: the longer drop takes longer.
+        let peak = up + down > 0 ? up / (up + down) : 0.5
+        let y: Double
+        if s < peak {
+            let u = (peak - s) / peak
+            y = apex + rise * u * u
+        } else if peak < 1 {
+            let u = (s - peak) / (1 - peak)
+            y = apex + fall * u * u
+        } else {
+            y = to.y
+        }
+        return MascotPoint(x: x, y: y)
+    }
+}
+
+/// Which way his pupils look, one pixel off center at most.
+public struct MascotGaze: Equatable, Sendable {
+    /// -1 left, 0 ahead, +1 right (on screen, not relative to where he faces).
+    public var dx: Int
+    /// -1 up, 0 level, +1 down.
+    public var dy: Int
+
+    public init(dx: Int, dy: Int) {
+        self.dx = dx
+        self.dy = dy
+    }
+
+    /// Looking one pixel toward `target` in one of eight directions; straight ahead when it is right on him.
+    public static func toward(_ target: MascotPoint, from eye: MascotPoint, deadZone: Double = 12) -> MascotGaze {
+        let vx = target.x - eye.x, vy = target.y - eye.y
+        let length = (vx * vx + vy * vy).squareRoot()
+        guard length > deadZone, length.isFinite else { return MascotGaze(dx: 0, dy: 0) }
+        // sin(22.5°): splits the circle into eight equal directions.
+        let split = 0.382_683_43
+        let cx = vx / length, cy = vy / length
+        return MascotGaze(dx: abs(cx) > split ? (cx > 0 ? 1 : -1) : 0,
+                          dy: abs(cy) > split ? (cy > 0 ? 1 : -1) : 0)
+    }
+
+    /// Poses calm enough for his eyes to follow the mouse pointer.
+    public static func follows(_ pose: MascotPose) -> Bool {
+        switch pose {
+        case .stand, .sit, .watch, .hoverWatch, .wave, .hoverWave: return true
+        default: return false
         }
     }
 }
@@ -89,16 +238,32 @@ public struct MascotWorld: Equatable, Sendable {
     /// the whole width in fullscreen, the tops of windows right under the menu bar when windowed,
     /// nothing on the desktop. Everywhere else he rides the hoverboard.
     public var ground: [ClosedRange<Double>]
+    /// Tops of windows lower down that he can hop onto (windowed only).
+    public var perches: [MascotPerch]
+    /// Feet on the main edge and on the hoverboard, in points from the top of the screen.
+    public var edgeY: Double
+    public var hoverY: Double
+    /// The mouse pointer, in points from the screen's top-left corner.
+    public var cursor: MascotPoint?
+    /// You are playing a game: he puts his headset on and watches.
+    public var gaming: Bool
 
     /// - Parameter ground: nil means the default for the context (everything, or nothing on the desktop).
     public init(width: Double, notch: ClosedRange<Double>?, context: ScreenContext, activity: Activity,
-                attention: MascotAttention = .none, ground: [ClosedRange<Double>]? = nil) {
+                attention: MascotAttention = .none, ground: [ClosedRange<Double>]? = nil,
+                perches: [MascotPerch] = [], edgeY: Double = 37, hoverY: Double = 61,
+                cursor: MascotPoint? = nil, gaming: Bool = false) {
         self.width = width
         self.notch = notch
         self.context = context
         self.activity = activity
         self.attention = attention
         self.ground = ground ?? (context == .desktop ? [] : [0...width])
+        self.perches = perches
+        self.edgeY = edgeY
+        self.hoverY = hoverY
+        self.cursor = cursor
+        self.gaming = gaming
     }
 
     public var notchCenter: Double {
@@ -135,6 +300,17 @@ public struct MascotState: Equatable, Sendable {
     public var next: MascotPose?
     /// You are typing in the chat he is watching.
     public var typing = false
+    /// The window top he stands on (its distance from the top of the screen); nil on the main edge or in the air.
+    public var perch: Double?
+    /// Where his feet are, in points from the top of the screen, while on a window top, hopping or swinging;
+    /// nil leaves it to the usual edge or hoverboard height.
+    public var feetY: Double?
+    /// The hop or swing under way.
+    public var travel: MascotTravel?
+    /// Seconds since the last web swing (they are rare).
+    public var sinceSwing = 0.0
+    /// Wearing the gaming headset.
+    public var headset = false
 
     public init(x: Double, facing: Int = 1, pose: MascotPose = .stand) {
         self.x = x
@@ -193,6 +369,14 @@ public struct MascotBrain: Sendable {
     public var spotGap = 26.0
     /// How far from the spot counts as being there.
     public var spotTolerance = 14.0
+    /// How far sideways he hops to another window top.
+    public var hopReach = 450.0
+    /// Pull on him while hopping, in points per second squared.
+    public var gravity = 1500.0
+    /// Seconds between web swings at the least (they are fun, but distracting all the time).
+    public var swingCooldown = 90.0
+    /// How far one swing takes him.
+    public var swingDistance = 160.0...360.0
 
     public var state: MascotState
     private var lastContext: ScreenContext?
@@ -204,6 +388,8 @@ public struct MascotBrain: Sendable {
         case sleep
         /// Go to the spot right of the notch and do this (edge version of the pose).
         case spot(MascotPose)
+        /// You are gaming: headset on, stay put and watch.
+        case game
     }
 
     public init(x: Double = 200) {
@@ -212,6 +398,8 @@ public struct MascotBrain: Sendable {
 
     public mutating func step(dt: Double, world: MascotWorld, rng: inout some RandomSource) {
         state.typing = world.attention.isTyping
+        state.headset = world.gaming
+        state.sinceSwing += dt
         let desire = desire(in: world)
         if world.context != lastContext || desire != lastDesire {
             let contextChanged = world.context != lastContext
@@ -231,7 +419,7 @@ public struct MascotBrain: Sendable {
         switch state.pose {
         case .walk:
             moveOnEdge(speed: walkSpeed, dt: dt, world: world, rng: &rng)
-            if done { wanderOnEdge(world: world, rng: &rng) }
+            if done && !state.pose.isTraveling { wanderOnEdge(world: world, rng: &rng) }
 
         case .run:
             guard let target = state.targetX else {
@@ -265,11 +453,26 @@ public struct MascotBrain: Sendable {
                 set(.walk, duration: random(2, 5, &rng))
             }
 
-        case .stand, .lookAround, .wave, .sit:
+        case .stand, .lookAround, .wave, .sit, .peer:
             if done { wanderOnEdge(world: world, rng: &rng) }
 
-        case .type, .sleep, .watch, .hoverSleep, .hangSleep, .hoverWave, .hoverWatch:
+        case .sleep:
+            // A short nap while wandering ends; sleeping because nothing is going on does not.
+            if done { wanderOnEdge(world: world, rng: &rng) }
+
+        case .type, .watch, .hoverSleep, .hangSleep, .hoverWave, .hoverWatch:
             break
+
+        case .hop, .swing:
+            guard let travel = state.travel else {
+                enter(.walk, rng: &rng)
+                break
+            }
+            let point = travel.position(at: state.progress)
+            let (low, high) = screenBounds(world)
+            state.x = min(max(point.x, low), high)
+            state.feetY = point.y
+            if done { land(world: world, rng: &rng) }
 
         case .hoverType:
             // Drift a little while working.
@@ -286,6 +489,7 @@ public struct MascotBrain: Sendable {
 
         case .boardUp:
             if done {
+                state.perch = nil
                 let next = state.next ?? .hoverCruise
                 state.next = nil
                 enter(next, rng: &rng)
@@ -316,6 +520,9 @@ public struct MascotBrain: Sendable {
                 enter(next, rng: &rng)
             }
         }
+
+        faceTheGame(world: world)
+        placeFeet(world: world)
     }
 
     // MARK: Where things are
@@ -338,6 +545,16 @@ public struct MascotBrain: Sendable {
     public func onGround(_ x: Double, world: MascotWorld) -> Bool {
         let inset = halfWidth * 0.5
         return world.ground.contains { x >= $0.lowerBound + inset - 0.001 && x <= $0.upperBound - inset + 0.001 }
+    }
+
+    /// The window top at height `y` that he can stand on at `x`, if there is one.
+    public func perch(at x: Double, y: Double, world: MascotWorld, tolerance: Double = 0.5) -> MascotPerch? {
+        guard world.context == .windowed else { return nil }
+        let inset = halfWidth * 0.5
+        return world.perches
+            .filter { abs($0.y - y) <= tolerance
+                && x >= $0.span.lowerBound + inset - 0.001 && x <= $0.span.upperBound - inset + 0.001 }
+            .min { abs($0.y - y) < abs($1.y - y) }
     }
 
     /// The stretches of edge he can walk on and be seen: the ground minus what the notch hides.
@@ -373,19 +590,26 @@ public struct MascotBrain: Sendable {
     // MARK: Reacting to changes
 
     private func desire(in world: MascotWorld) -> Desire {
-        switch world.activity {
-        case .thinking: return .spot(.type)
-        case .waiting: return .spot(.wave)
-        // Opening the chat wakes him up to watch.
-        case .sleeping: return world.attention.isChat ? .spot(.watch) : .sleep
-        case .idle: return world.attention.isChat ? .spot(.watch) : .wander
-        }
+        // Work first, then the chat (opening it wakes him up to watch), then your game.
+        if world.activity == .thinking { return .spot(.type) }
+        if world.activity == .waiting { return .spot(.wave) }
+        if world.attention.isChat { return .spot(.watch) }
+        if world.gaming { return .game }
+        return world.activity == .sleeping ? .sleep : .wander
     }
 
     private mutating func react(to world: MascotWorld, desire: Desire, contextChanged: Bool,
                                 rng: inout some RandomSource) {
         if contextChanged {
             state.lift = 0
+            // Window tops, hops and swings belong to the windows that were there: start over on the edge.
+            // (He fades in after a context change, so this is not seen.)
+            if state.perch != nil || state.pose.isTraveling {
+                state.perch = nil
+                state.feetY = nil
+                state.travel = nil
+                if world.context == .desktop { enter(.hoverCruise, rng: &rng) } else { set(.stand) }
+            }
             if world.context != .desktop {
                 // The spider act is for the desktop only.
                 if state.pose.isHanging {
@@ -402,9 +626,34 @@ public struct MascotBrain: Sendable {
             state.x = min(max(state.x, low), high)
         }
 
+        if state.pose.isTraveling {
+            // Finish the hop or swing first, then see to it.
+            switch desire {
+            case .spot(let pose): goToSpot(then: pose, world: world)
+            case .sleep: clearGoal(); state.travel?.then = .sleep
+            case .game: clearGoal(); state.travel?.then = .watch
+            case .wander: clearGoal(); state.travel?.then = nil
+            }
+            return
+        }
+
         switch desire {
         case .spot(let pose):
             goToSpot(then: pose, world: world)
+
+        case .game:
+            clearGoal()
+            switch state.pose {
+            case .boardUp: state.next = .hoverWatch
+            case .boardDown: state.next = .watch
+            default:
+                if state.pose.isHanging {
+                    state.next = .hoverWatch
+                    set(.hangClimb)
+                } else {
+                    set(state.pose.isHover ? .hoverWatch : .watch)
+                }
+            }
 
         case .sleep:
             clearGoal()
@@ -444,6 +693,12 @@ public struct MascotBrain: Sendable {
         state.toSpot = true
         state.arrive = pose
         state.targetX = spot(in: world)
+        // In the air: carries on once he lands.
+        if state.pose.isTraveling { return }
+        if state.perch != nil && !state.pose.isBoarding {
+            leavePerch(world: world)
+            return
+        }
         switch state.pose {
         case .hangClimb: state.next = .hoverCruise
         case .boardUp: state.next = .hoverCruise
@@ -484,7 +739,8 @@ public struct MascotBrain: Sendable {
     /// The notch grew over him: if it hides him completely, pop out at its nearer side.
     private mutating func keepVisible(world: MascotWorld) {
         // Running across: he passes behind the notch like a tunnel instead of jumping past it.
-        guard world.context != .desktop, state.pose.isOnEdge, state.pose != .run, let notch = world.notch else { return }
+        guard world.context != .desktop, state.pose.isOnEdge, state.pose != .run, state.perch == nil,
+              let notch = world.notch else { return }
         guard state.x - halfWidth >= notch.lowerBound, state.x + halfWidth <= notch.upperBound else { return }
         let left = notch.lowerBound - halfWidth - 4
         let right = notch.upperBound + halfWidth + 4
@@ -499,13 +755,22 @@ public struct MascotBrain: Sendable {
     /// The spot moved (the notch opened or grew): run over to it again.
     private mutating func keepAtSpot(world: MascotWorld) {
         guard case .spot(let pose) = lastDesire, state.targetX == nil,
-              !state.pose.isBoarding, !state.pose.isHanging else { return }
-        if abs(state.x - spot(in: world)) > spotTolerance { goToSpot(then: pose, world: world) }
+              !state.pose.isBoarding, !state.pose.isHanging, !state.pose.isTraveling else { return }
+        if abs(state.x - spot(in: world)) > spotTolerance || state.perch != nil { goToSpot(then: pose, world: world) }
     }
 
     /// Get on the board where the edge ends under him; get off where there is one to stand on.
     private mutating func settle(world: MascotWorld) {
-        guard state.targetX == nil, !state.pose.isBoarding, !state.pose.isHanging else { return }
+        guard state.targetX == nil, !state.pose.isBoarding, !state.pose.isHanging, !state.pose.isTraveling else { return }
+        if let y = state.perch, !state.pose.isHover {
+            // The window moved: ride along. It closed, slid away or got covered: the board picks him up.
+            if let found = perch(at: state.x, y: y, world: world, tolerance: 40) {
+                state.perch = found.y
+            } else {
+                boardUpFromPerch(then: state.pose.airborne, world: world)
+            }
+            return
+        }
         let ground = onGround(state.x, world: world)
         if state.pose.isOnEdge {
             if !ground { boardUp(then: state.pose.airborne) }
@@ -529,7 +794,34 @@ public struct MascotBrain: Sendable {
 
     private mutating func wanderOnEdge(world: MascotWorld, rng: inout some RandomSource) {
         guard lastDesire == .wander else { return }
+        // Now and then: down onto another window, or back up to the menu bar.
+        if world.context == .windowed && !world.perches.isEmpty && rng.nextUnit() < 0.2,
+           let (x, footing) = hopTarget(world: world, rng: &rng) {
+            startTravel(.hop, to: x, landing: footing, world: world)
+            return
+        }
+        if state.perch != nil && rng.nextUnit() < 0.05 {
+            boardUpFromPerch(then: .hoverCruise, world: world)
+            return
+        }
+        if trySwing(world: world, rng: &rng) { return }
+
         let roll = rng.nextUnit()
+        if state.perch != nil {
+            // On a window top: mostly looking into the window, and the odd nap.
+            switch roll {
+            case ..<0.28:
+                if rng.nextUnit() < 0.3 { state.facing *= -1 }
+                set(.walk, duration: random(2, 5, &rng))
+            case ..<0.58: set(.peer, duration: random(3, 7, &rng))
+            case ..<0.70: set(.stand, duration: random(2, 4, &rng))
+            case ..<0.78: set(.lookAround, duration: random(2, 3.5, &rng))
+            case ..<0.84: set(.jump, duration: 0.6)
+            case ..<0.94: set(.sit, duration: random(3, 6, &rng))
+            default: set(.sleep, duration: random(6, 12, &rng))
+            }
+            return
+        }
         switch roll {
         case ..<0.42:
             if rng.nextUnit() < 0.3 { state.facing *= -1 }
@@ -538,12 +830,22 @@ public struct MascotBrain: Sendable {
         case ..<0.67: set(.lookAround, duration: random(2, 3.5, &rng))
         case ..<0.79: set(.jump, duration: 0.6)
         case ..<0.87: set(.wave, duration: 1.6)
+        case ..<0.93: set(.sit, duration: random(3, 6, &rng))
+        // Over a window he can look down into it.
+        case ..<0.97 where world.context == .windowed: set(.peer, duration: 2 + 3 * (roll - 0.93) / 0.04)
         default: set(.sit, duration: random(3, 6, &rng))
         }
     }
 
     private mutating func wanderInAir(world: MascotWorld, rng: inout some RandomSource) {
         guard lastDesire == .wander else { return }
+        if trySwing(world: world, rng: &rng) { return }
+        // Jump off the board onto a window lower down.
+        if world.context == .windowed && !world.perches.isEmpty && rng.nextUnit() < 0.4,
+           let (x, footing) = hopTarget(world: world, rng: &rng) {
+            startTravel(.hop, to: x, landing: footing, world: world)
+            return
+        }
         let roll = rng.nextUnit()
         if world.context == .desktop {
             if roll < 0.45 {
@@ -586,6 +888,26 @@ public struct MascotBrain: Sendable {
 
     private mutating func moveOnEdge(speed: Double, dt: Double, world: MascotWorld, rng: inout some RandomSource) {
         let x = state.x
+        if let y = state.perch {
+            // Along the window top, end to end (no roaming limit: he got here on purpose).
+            guard let current = perch(at: x, y: y, world: world) else { return }
+            let (screenLow, screenHigh) = screenBounds(world)
+            let inset = halfWidth * 0.5
+            let low = max(screenLow, current.span.lowerBound + inset)
+            let high = min(screenHigh, current.span.upperBound - inset)
+            guard low <= high else { return }
+            let next = x + Double(state.facing) * speed * dt
+            if next < low {
+                state.x = low
+                reachedPerchEnd(going: -1, world: world, rng: &rng)
+            } else if next > high {
+                state.x = high
+                reachedPerchEnd(going: 1, world: world, rng: &rng)
+            } else {
+                state.x = next
+            }
+            return
+        }
         let segments = walkSegments(in: world)
         guard let segment = segments.first(where: { $0.contains(x) }) else {
             // Partly behind the notch (it just grew): walk out to where he can be seen.
@@ -619,6 +941,15 @@ public struct MascotBrain: Sendable {
         if edgeEnds && state.pose == .walk && rng.nextUnit() < 0.5 {
             state.facing = direction
             boardUp(then: .hoverCruise)
+        } else {
+            state.facing = -direction
+        }
+    }
+
+    /// At the end of a window top: hop on to the next one now and then, else turn.
+    private mutating func reachedPerchEnd(going direction: Int, world: MascotWorld, rng: inout some RandomSource) {
+        if state.pose == .walk && rng.nextUnit() < 0.4, let (x, footing) = hopTarget(world: world, rng: &rng) {
+            startTravel(.hop, to: x, landing: footing, world: world)
         } else {
             state.facing = -direction
         }
@@ -673,6 +1004,173 @@ public struct MascotBrain: Sendable {
 
     private func distance(_ x: Double, _ range: ClosedRange<Double>) -> Double {
         x < range.lowerBound ? range.lowerBound - x : max(0, x - range.upperBound)
+    }
+
+    // MARK: Hops and swings
+
+    private var footing: MascotFooting {
+        if let y = state.perch { return .perch(y) }
+        return state.pose.isHover ? .board : .edge
+    }
+
+    private func height(of footing: MascotFooting, world: MascotWorld) -> Double {
+        switch footing {
+        case .edge: return world.edgeY
+        case .perch(let y): return y
+        case .board: return world.hoverY
+        }
+    }
+
+    /// Somewhere to hop to from where he is: another window top in reach, or (from a window top) the menu bar edge.
+    private func hopTarget(world: MascotWorld, rng: inout some RandomSource) -> (Double, MascotFooting)? {
+        guard world.context == .windowed else { return nil }
+        let (screenLow, screenHigh) = screenBounds(world)
+        let inset = halfWidth * 0.5
+        let x = state.x
+        let reach = max(screenLow, x - hopReach)...max(screenLow, min(screenHigh, x + hopReach))
+        var options: [(ClosedRange<Double>, MascotFooting)] = []
+        for perch in world.perches {
+            // Not the one he is on.
+            if let y = state.perch, abs(perch.y - y) < 1,
+               x >= perch.span.lowerBound - 0.001, x <= perch.span.upperBound + 0.001 { continue }
+            let a = max(reach.lowerBound, perch.span.lowerBound + inset)
+            let b = min(reach.upperBound, perch.span.upperBound - inset)
+            if a <= b { options.append((a...b, .perch(perch.y))) }
+        }
+        if state.perch != nil {
+            for segment in walkSegments(in: world) {
+                let a = max(reach.lowerBound, segment.lowerBound), b = min(reach.upperBound, segment.upperBound)
+                if a <= b { options.append((a...b, .edge)) }
+            }
+        }
+        guard !options.isEmpty else { return nil }
+        let (range, footing) = options[min(options.count - 1, Int(rng.nextUnit() * Double(options.count)))]
+        return (random(range.lowerBound, range.upperBound, &rng), footing)
+    }
+
+    /// A rare web swing to one side, when the last one was long enough ago.
+    private mutating func trySwing(world: MascotWorld, rng: inout some RandomSource) -> Bool {
+        guard world.context != .fullscreen, state.sinceSwing >= swingCooldown, rng.nextUnit() < 0.3 else { return false }
+        let (screenLow, screenHigh) = screenBounds(world)
+        let roam = roamRange(in: world)
+        let distance = random(swingDistance.lowerBound, swingDistance.upperBound, &rng)
+        let first = rng.nextUnit() < 0.65 ? state.facing : -state.facing
+        for direction in [first, -first] {
+            let x = state.x + Double(direction) * distance
+            guard x >= max(screenLow, roam.lowerBound), x <= min(screenHigh, roam.upperBound) else { continue }
+            // Stays on one side of the notch.
+            if let notch = world.notch {
+                let low = min(state.x, x) - halfWidth, high = max(state.x, x) + halfWidth
+                if low < notch.upperBound && high > notch.lowerBound { continue }
+            }
+            // Lands on a window top or the menu bar edge where there is one, else back on the board.
+            let landing: MascotFooting
+            if world.context == .windowed,
+               let below = perch(at: x, y: world.hoverY + 30, world: world, tolerance: .infinity),
+               below.y > world.hoverY {
+                landing = .perch(below.y)
+            } else if world.context == .windowed && canLand(at: x, world: world) {
+                landing = .edge
+            } else {
+                landing = .board
+            }
+            startTravel(.swing, to: x, landing: landing, world: world)
+            return true
+        }
+        return false
+    }
+
+    private mutating func startTravel(_ pose: MascotPose, to x: Double, landing: MascotFooting, world: MascotWorld) {
+        let start = footing
+        let from = MascotPoint(x: state.x, y: state.feetY ?? height(of: start, world: world))
+        let to = MascotPoint(x: x, y: height(of: landing, world: world))
+        var travel = MascotTravel(from: from, to: to, start: start, end: landing)
+        let dx = abs(to.x - from.x)
+        let duration: Double
+        if pose == .swing {
+            travel.anchor = MascotPoint(x: (from.x + to.x) / 2, y: world.edgeY)
+            duration = 1.3 + dx / 500
+            state.sinceSwing = 0
+        } else {
+            // Keep his head on screen at the top of the hop.
+            travel.apex = max(min(from.y, to.y) - (18 + 0.1 * dx), halfWidth * 1.3)
+            let rise = max(0, from.y - travel.apex), fall = max(0, to.y - travel.apex)
+            duration = max(0.4, (2 * rise / gravity).squareRoot() + (2 * fall / gravity).squareRoot())
+        }
+        if dx > 1 { state.facing = to.x > from.x ? 1 : -1 }
+        state.travel = travel
+        state.perch = nil
+        set(pose, duration: duration)
+    }
+
+    private mutating func land(world: MascotWorld, rng: inout some RandomSource) {
+        guard let travel = state.travel else { return }
+        state.travel = nil
+        let (low, high) = screenBounds(world)
+        state.x = min(max(travel.to.x, low), high)
+        state.feetY = nil
+        if case .perch(let y) = travel.end { state.perch = y } else { state.perch = nil }
+        let onBoard = travel.end == .board
+        if state.targetX != nil {
+            // Work came up on the way: on to the spot.
+            if onBoard {
+                set(.hoverCruise)
+            } else if state.perch != nil {
+                leavePerch(world: world)
+            } else {
+                set(.run)
+            }
+            return
+        }
+        if let then = travel.then {
+            enter(onBoard ? then.airborne : then.grounded, rng: &rng)
+        } else if onBoard {
+            set(.hoverCruise, duration: random(4, 9, &rng))
+        } else {
+            set(.stand, duration: random(0.6, 1.4, &rng))
+        }
+    }
+
+    /// Off a window top toward `targetX`: a hop when it is on the menu bar edge, else up on the board.
+    private mutating func leavePerch(world: MascotWorld) {
+        if let target = state.targetX, canLand(at: target, world: world) {
+            startTravel(.hop, to: target, landing: .edge, world: world)
+        } else {
+            boardUpFromPerch(then: .hoverCruise, world: world)
+        }
+    }
+
+    /// The board picks him up from a window top; the way up takes longer the lower the window is.
+    private mutating func boardUpFromPerch(then next: MascotPose?, world: MascotWorld) {
+        let climb = abs((state.perch ?? world.edgeY) - world.hoverY)
+        state.next = next
+        set(.boardUp, duration: boardDuration + min(1.2, climb / 500))
+    }
+
+    /// Gaming: face the pointer while watching.
+    private mutating func faceTheGame(world: MascotWorld) {
+        guard lastDesire == .game, state.pose == .watch || state.pose == .hoverWatch,
+              let cursor = world.cursor, abs(cursor.x - state.x) > 24 else { return }
+        state.facing = cursor.x > state.x ? 1 : -1
+    }
+
+    /// Feet on the window top he stands on (or rising from it on the board); the usual heights elsewhere.
+    private mutating func placeFeet(world: MascotWorld) {
+        if state.pose.isTraveling {
+            if let travel = state.travel { state.feetY = travel.position(at: state.progress).y }
+            return
+        }
+        state.travel = nil
+        guard let y = state.perch, !state.pose.isHover else {
+            state.perch = nil
+            state.feetY = nil
+            return
+        }
+        if state.pose == .boardUp {
+            state.feetY = y + (world.hoverY - y) * state.pose.airLift(progress: state.progress)
+        } else {
+            state.feetY = y
+        }
     }
 
     // MARK: Helpers
