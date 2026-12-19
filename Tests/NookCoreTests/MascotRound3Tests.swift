@@ -180,6 +180,17 @@ final class MascotRound3Tests: XCTestCase {
                     ground: ground, perches: perches, cursor: cursor, gaming: gaming)
     }
 
+    func testFallsAsleepOnBoardThenHopsOntoWindowBelow() {
+        var brain = MascotBrain(x: 300)
+        run(&brain, world(.desktop, .thinking), seconds: 10)
+        run(&brain, world(.desktop, .sleeping), seconds: 0.1)
+        XCTAssertEqual(brain.state.pose, .hoverSleep)
+        let below = world(.windowed, .sleeping, ground: [], perches: [MascotPerch(y: 300, span: 600...1300)])
+        run(&brain, below, seconds: 4)
+        XCTAssertEqual(brain.state.pose, .sleep)
+        XCTAssertEqual(brain.state.perch, 300)
+    }
+
     func run(_ brain: inout MascotBrain, _ world: MascotWorld, seconds: Double, seed: UInt64 = 1,
              each: (MascotBrain) -> Void = { _ in }) {
         var rng = SeededRandom(seed: seed)

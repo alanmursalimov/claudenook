@@ -781,6 +781,12 @@ public struct MascotBrain: Sendable {
             if world.context == .fullscreen || (busy && canLand(at: state.x, world: world)) {
                 boardDown(then: state.pose.grounded)
             }
+        } else if state.pose == .hoverSleep, world.context == .windowed,
+                  let below = world.perches.filter({ $0.y > world.edgeY }).compactMap({ perch(at: state.x, y: $0.y, world: world) })
+                      .min(by: { $0.y < $1.y }) {
+            // Fell asleep on the board over a window lower down: hop onto its top and sleep there.
+            startTravel(.hop, to: state.x, landing: .perch(below.y), world: world)
+            state.travel?.then = .sleep
         }
     }
 
