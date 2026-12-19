@@ -28,4 +28,5 @@ cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "ClaudeNook" -srcfolder "$STAGE" -ov -format UDZO dist/ClaudeNook.dmg
 rm -rf "$STAGE"
+echo "$VERSION" > dist/version.txt
 echo "Built $APP, dist/ClaudeNook.zip and dist/ClaudeNook.dmg"
