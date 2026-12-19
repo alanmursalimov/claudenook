@@ -172,11 +172,29 @@ public enum ScreenContextClassifier {
     }
 }
 
-/// Tells whether an app is a game, from what its bundle says about itself.
+/// Tells whether an app is a game, from what its bundle says about itself
+/// (and, for Java games like Minecraft that have no bundle of their own, from how they were started).
 public enum GameDetector {
     /// Game launchers: having one in front counts as gaming too.
     public static let launcherBundleIDs: Set<String> = [
         "com.valvesoftware.steam", "com.epicgames.epicgameslauncher", "com.gog.galaxy",
+        "com.mojang.minecraftlauncher", "org.prismlauncher.prismlauncher", "com.overwolf.curseforge",
+        "com.modrinth.theseus",
+    ]
+
+    /// Pieces of launcher bundle ids whose exact form varies between versions.
+    static let launcherIDParts = ["gdlauncher", "prismlauncher", "multimc", "curseforge", "modrinth",
+                                  "lunarclient", "moonsworth", "badlion"]
+
+    /// Pieces of app names (lowercased) that mean a game or a game launcher.
+    static let gameNameParts = ["minecraft", "gdlauncher", "prism launcher", "prismlauncher", "multimc",
+                                "curseforge", "modrinth", "lunar client", "badlion"]
+
+    /// Arguments (lowercased) that show a Java process is Minecraft: its main classes, the mod loaders'
+    /// launch classes and the game's own options.
+    static let minecraftArgumentParts = [
+        "net.minecraft", "minecraft", "--gamedir", "--assetsdir", "net.fabricmc", "org.quiltmc",
+        "net.minecraftforge", "cpw.mods", "net.neoforged",
     ]
 
     /// `LSApplicationCategoryType` is games or one of its kinds (`public.app-category.action-games` …).
@@ -186,14 +204,60 @@ public enum GameDetector {
             || (category.hasPrefix("public.app-category.") && category.hasSuffix("-games"))
     }
 
+    /// The process is a Java virtual machine: `java` or `javaw`, wherever its runtime lives
+    /// (`…/Contents/Home/bin/java`, a launcher's `runtime/…/bin/java`).
+    public static func isJava(executablePath: String?, name: String? = nil) -> Bool {
+        if let path = executablePath?.lowercased() {
+            let file = path.split(separator: "/").last.map(String.init) ?? path
+            if file == "java" || file == "javaw" || file == "java.exe" || file == "javaw.exe" { return true }
+        }
+        if let name = name?.lowercased(), name == "java" || name == "javaw" { return true }
+        return false
+    }
+
     /// - Parameters:
     ///   - category: the bundle's `LSApplicationCategoryType`.
     ///   - bundleID: the bundle identifier.
     ///   - bundlePath: where the app is, to spot games installed through Steam.
-    public static func isGame(category: String?, bundleID: String?, bundlePath: String?) -> Bool {
+    ///   - name: the app's name as the Dock shows it.
+    ///   - executablePath: the running executable, to spot Java games.
+    ///   - arguments: the process's command line (only looked at for Java processes).
+    ///   - windowTitle: the title of its window in front (only looked at for Java or bundle-less processes,
+    ///     so a browser showing a Minecraft page does not count).
+    public static func isGame(category: String?, bundleID: String?, bundlePath: String?,
+                              name: String? = nil, executablePath: String? = nil, arguments: [String] = [],
+                              windowTitle: String? = nil) -> Bool {
         if isGameCategory(category) { return true }
-        if let id = bundleID?.lowercased(), launcherBundleIDs.contains(id) { return true }
+        if let id = bundleID?.lowercased(),
+           launcherBundleIDs.contains(id) || launcherIDParts.contains(where: { id.contains($0) }) { return true }
         if let path = bundlePath?.lowercased(), path.contains("/steam/steamapps/") { return true }
+        if let name = name?.lowercased(), gameNameParts.contains(where: { name.contains($0) }) { return true }
+        let java = isJava(executablePath: executablePath, name: name)
+        if java {
+            let args = arguments.dropFirst().map { $0.lowercased() }
+            if args.contains(where: { arg in minecraftArgumentParts.contains { arg.contains($0) } }) { return true }
+        }
+        if java || bundleID == nil, let title = windowTitle?.lowercased(), title.contains("minecraft") { return true }
         return false
+    }
+
+    /// The command line from a `KERN_PROCARGS2` sysctl buffer: the argument count (a 32-bit integer),
+    /// the executable path, NUL padding, then that many NUL-terminated arguments (the environment follows).
+    public static func parseProcessArguments(_ bytes: [UInt8]) -> [String] {
+        guard bytes.count >= 4 else { return [] }
+        let count = Int(Int32(bitPattern: UInt32(bytes[0]) | UInt32(bytes[1]) << 8
+                                | UInt32(bytes[2]) << 16 | UInt32(bytes[3]) << 24))
+        guard count > 0 else { return [] }
+        var i = 4
+        while i < bytes.count, bytes[i] != 0 { i += 1 } // executable path
+        while i < bytes.count, bytes[i] == 0 { i += 1 } // padding
+        var arguments: [String] = []
+        while arguments.count < count, i < bytes.count {
+            let start = i
+            while i < bytes.count, bytes[i] != 0 { i += 1 }
+            arguments.append(String(decoding: bytes[start..<i], as: UTF8.self))
+            i += 1
+        }
+        return arguments
     }
 }

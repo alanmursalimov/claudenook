@@ -43,8 +43,9 @@ final class MascotController: ObservableObject {
     private var perches: [MascotPerch] = []
     /// The app in front is a game, from the last context check.
     private var gaming = false
-    /// Whether each app (by process id) is a game: reading its Info.plist once is enough.
-    private var gameCache: [pid_t: Bool] = [:]
+    /// Whether each app (by process id) is a game, and when that was checked. A game stays one; "not a game"
+    /// is checked again now and then (a launcher's Java process may only get its name or window later).
+    private var gameCache: [pid_t: (game: Bool, checked: CFTimeInterval)] = [:]
     /// When window tops were last read (`refreshPerches` or `refreshContext`).
     private var lastWindowRead = CACurrentMediaTime()
 
@@ -221,17 +222,55 @@ final class MascotController: ObservableObject {
         }
     }
 
-    /// The app in front is a game (its Info.plist says so, or it is a launcher or a Steam game).
+    /// The app in front is a game (its Info.plist says so, it is a launcher or a Steam game, or it is
+    /// Minecraft or another Java game).
     private func frontmostIsGame() -> Bool {
         guard let app = NSWorkspace.shared.frontmostApplication else { return false }
         let pid = app.processIdentifier
-        if let known = gameCache[pid] { return known }
+        let now = CACurrentMediaTime()
+        if let known = gameCache[pid], known.game || now - known.checked < 10 { return known.game }
         let url = app.bundleURL
         let category = url.flatMap { Bundle(url: $0)?.infoDictionary?["LSApplicationCategoryType"] as? String }
-        let game = GameDetector.isGame(category: category, bundleID: app.bundleIdentifier, bundlePath: url?.path)
+        let name = app.localizedName
+        let executable = app.executableURL?.path
+        let java = GameDetector.isJava(executablePath: executable, name: name)
+        let arguments = java ? Self.processArguments(pid) : []
+        let title = java || app.bundleIdentifier == nil ? Self.frontWindowTitle(of: pid) : nil
+        let game = GameDetector.isGame(category: category, bundleID: app.bundleIdentifier, bundlePath: url?.path,
+                                       name: name, executablePath: executable, arguments: arguments,
+                                       windowTitle: title)
         if gameCache.count > 200 { gameCache.removeAll() }
-        gameCache[pid] = game
+        gameCache[pid] = (game, now)
         return game
+    }
+
+    /// A process's command line, read with the `KERN_PROCARGS2` sysctl (empty if it cannot be read).
+    private static func processArguments(_ pid: pid_t) -> [String] {
+        var mib: [Int32] = [CTL_KERN, KERN_ARGMAX]
+        var argmax: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctl(&mib, 2, &argmax, &size, nil, 0) == 0, argmax > 0 else { return [] }
+        var length = Int(argmax)
+        var buffer = [UInt8](repeating: 0, count: length)
+        mib = [CTL_KERN, KERN_PROCARGS2, pid]
+        let status = buffer.withUnsafeMutableBytes { raw in
+            sysctl(&mib, 3, raw.baseAddress, &length, nil, 0)
+        }
+        guard status == 0, length > 0 else { return [] }
+        return GameDetector.parseProcessArguments(Array(buffer.prefix(min(length, buffer.count))))
+    }
+
+    /// The title of a process's frontmost normal window on screen (nil without Screen Recording access).
+    private static func frontWindowTitle(of pid: pid_t) -> String? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        let info = (CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]) ?? []
+        for entry in info {
+            guard Int32((entry[kCGWindowOwnerPID as String] as? Int) ?? 0) == pid,
+                  (entry[kCGWindowLayer as String] as? Int) == 0,
+                  let title = entry[kCGWindowName as String] as? String, !title.isEmpty else { continue }
+            return title
+        }
+        return nil
     }
 
     /// The frontmost app's focused window is in macOS fullscreen on this screen (needs Accessibility).

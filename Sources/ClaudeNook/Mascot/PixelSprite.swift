@@ -7,7 +7,7 @@ import NookCore
 /// Accessories (laptop, hoverboard) extend past the grid. Row 8 is the ground line.
 enum PixelSprite {
     enum Ink: Int, CaseIterable {
-        case body, shade, eye, laptop, screen, glow, board, cream, thread, headset, led
+        case body, shade, eye, laptop, screen, glow, board, cream, thread, headset, headsetCup, headsetShine, led
     }
 
     struct Pixel {
@@ -27,7 +27,10 @@ enum PixelSprite {
         case .board: return Color(red: 0.23, green: 0.22, blue: 0.21)
         case .cream: return ClaudeTheme.cream
         case .thread: return ClaudeTheme.cream.opacity(0.7)
-        case .headset: return Color(white: 0.14)
+        // Mid grey so it shows on the black notch strip and on a light menu bar alike.
+        case .headset: return Color(white: 0.58)
+        case .headsetCup: return Color(white: 0.36)
+        case .headsetShine: return Color(red: 0.96, green: 0.93, blue: 0.86)
         case .led: return Color(red: 0.35, green: 0.85, blue: 0.95)
         }
     }
@@ -312,13 +315,15 @@ enum PixelSprite {
     // MARK: Extras
 
     /// The body's top row and its leftmost column (the head moves with leaning and crouching).
-    private static func headTop(_ px: [Pixel]) -> (x: Int, y: Int)? {
+    /// - Parameter fallback: without a full-width row, use the topmost body row (for the headset).
+    private static func headTop(_ px: [Pixel], fallback: Bool = false) -> (x: Int, y: Int)? {
         var rows: [Int: (count: Int, minX: Int)] = [:]
         for pixel in px where pixel.ink == .body {
             let row = rows[pixel.y] ?? (0, Int.max)
             rows[pixel.y] = (row.count + 1, min(row.minX, pixel.x))
         }
-        guard let top = rows.filter({ $0.value.count >= 7 }).min(by: { $0.key < $1.key }) else { return nil }
+        let candidates = fallback && !rows.contains(where: { $0.value.count >= 7 }) ? rows : rows.filter { $0.value.count >= 7 }
+        guard let top = candidates.min(by: { $0.key < $1.key }) else { return nil }
         return (top.value.minX, top.key)
     }
 
@@ -335,15 +340,19 @@ enum PixelSprite {
         }
     }
 
-    /// A gaming headset: a band over his head and cups on both sides, with a light on each.
+    /// A gaming headset: a grey band with a shine over his head and darker cups on both sides,
+    /// with a light on each.
     private static func headset(_ px: inout [Pixel]) {
-        guard let head = headTop(px) else { return }
+        guard let head = headTop(px, fallback: true) else { return }
         let (x0, y0) = head
-        for col in x0...(x0 + 8) { px.append(Pixel(x: col, y: y0 - 1, ink: .headset)) }
+        for col in x0...(x0 + 8) {
+            px.append(Pixel(x: col, y: y0 - 1, ink: col == x0 + 2 || col == x0 + 3 ? .headsetShine : .headset))
+        }
         for side in [x0 - 1, x0 + 9] {
-            px.append(Pixel(x: side, y: y0, ink: .headset))
+            px.append(Pixel(x: side, y: y0 - 1, ink: .headsetCup))
+            px.append(Pixel(x: side, y: y0, ink: .headsetCup))
             px.append(Pixel(x: side, y: y0 + 1, ink: .led))
-            px.append(Pixel(x: side, y: y0 + 2, ink: .headset))
+            px.append(Pixel(x: side, y: y0 + 2, ink: .headsetCup))
         }
     }
 
