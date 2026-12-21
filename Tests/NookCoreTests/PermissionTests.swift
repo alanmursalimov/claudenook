@@ -249,12 +249,12 @@ final class ChatSettingsTests: XCTestCase {
     }
 
     func testEffortLevels() {
-        XCTAssertEqual(ChatEffort.levels(for: "claude-opus-5-5"), ["low", "medium", "high", "xhigh", "max"])
+        XCTAssertEqual(ChatEffort.levels(for: "claude-opus-5-6"), ["low", "medium", "high", "xhigh", "max"])
         XCTAssertEqual(ChatEffort.levels(for: "claude-sonnet-4-6"), ["low", "medium", "high", "max"])
         XCTAssertEqual(ChatEffort.levels(for: "something-else"), [])
         XCTAssertEqual(ChatEffort.valid("xhigh", for: "claude-fable-5-2"), "xhigh")
         XCTAssertEqual(ChatEffort.valid("xhigh", for: "claude-opus-4-6"), "")
-        XCTAssertEqual(ChatEffort.valid("bogus", for: "claude-opus-5-5"), "")
+        XCTAssertEqual(ChatEffort.valid("bogus", for: "claude-opus-5-6"), "")
         XCTAssertEqual(ChatEffort.name(""), "Default")
         XCTAssertEqual(ChatEffort.name("xhigh"), "Extra high")
         XCTAssertEqual(ChatEffort.name("max"), "Max")

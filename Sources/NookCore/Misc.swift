@@ -9,9 +9,9 @@ public struct ClaudeModel: Identifiable, Hashable, Sendable {
     public let blurb: String
 
     public static let all: [ClaudeModel] = [
-        ClaudeModel(id: "claude-opus-5-5", name: "Claude Opus 5.5", short: "Opus 5.5",
+        ClaudeModel(id: "claude-opus-5-6", name: "Claude Opus 5.6", short: "Opus 5.6",
                     blurb: "Smart and quick, great default"),
-        ClaudeModel(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", short: "Sonnet 5.5",
+        ClaudeModel(id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", short: "Sonnet 5.6",
                     blurb: "Fast everyday help"),
         ClaudeModel(id: "claude-haiku-5-5", name: "Claude Haiku 5.5", short: "Haiku 5.5",
                     blurb: "Fastest for quick answers"),
@@ -19,10 +19,22 @@ public struct ClaudeModel: Identifiable, Hashable, Sendable {
                     blurb: "Most capable, slower"),
     ]
 
-    public static let defaultID = "claude-opus-5-5"
+    public static let defaultID = "claude-opus-5-6"
 
     public static func named(_ id: String) -> ClaudeModel {
         all.first { $0.id == id } ?? all[0]
+    }
+
+    /// Models the picker used to offer, and what took their place.
+    private static let replaced = [
+        "claude-opus-5-5": "claude-opus-5-6",
+        "claude-sonnet-5-5": "claude-sonnet-5-6",
+    ]
+
+    /// The model to use for a saved choice: a replaced model becomes its successor, none is the default.
+    public static func migrated(_ savedID: String?) -> String {
+        guard let savedID else { return defaultID }
+        return replaced[savedID] ?? savedID
     }
 }
 

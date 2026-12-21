@@ -19,7 +19,7 @@ Hover the notch for a peek, click it to open. The pill at the top switches betwe
 
 - **Chat or Code**: *Chat* is claude.ai inside the notch, with your saved memories and projects.
   *Code* runs your installed Claude Code (`claude`), so your Claude plan covers it and no API key is needed.
-- **Model picker** (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2) and an **effort picker** (Default, Low,
+- **Model picker** (Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2) and an **effort picker** (Default, Low,
   Medium, High, Extra high, Max).
 - **+ menu**: share your screen, select an area, add a file, paste an image, or run one of your skills.
 - A copy button under every reply.

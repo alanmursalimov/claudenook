@@ -44,7 +44,7 @@ final class ChatModel: ObservableObject {
     private var cancelled = false
 
     init() {
-        let modelId = UserDefaults.standard.string(forKey: SettingsKey.model) ?? ClaudeModel.defaultID
+        let modelId = ClaudeModel.migrated(UserDefaults.standard.string(forKey: SettingsKey.model))
         self.modelId = modelId
         effort = ChatEffort.valid(UserDefaults.standard.string(forKey: SettingsKey.chatEffort) ?? "", for: modelId)
     }

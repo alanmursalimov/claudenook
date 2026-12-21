@@ -49,7 +49,7 @@ final class ActivityTrackerTests: XCTestCase {
 
     func testWaitingBeatsThinking() {
         var tracker = ActivityTracker(now: t0)
-        tracker.setBusy(.notchChat, true, detail: "Opus 5.5", at: t0)
+        tracker.setBusy(.notchChat, true, detail: "Opus 5.6", at: t0)
         tracker.apply(HookEvent(kind: .permissionRequest(nil), sessionId: "b"), at: t0 + 1)
         XCTAssertEqual(tracker.activity(at: t0 + 1), .waiting)
         XCTAssertEqual(tracker.detail(at: t0 + 1), "Needs permission")
@@ -94,8 +94,8 @@ final class ActivityTrackerTests: XCTestCase {
 
 final class StreamJSONTests: XCTestCase {
     func testParsesTypicalLines() {
-        XCTAssertEqual(StreamJSONParser.parse(line: #"{"type":"system","subtype":"init","session_id":"abc","model":"claude-opus-5-5","tools":[]}"#),
-                       .started(sessionId: "abc", model: "claude-opus-5-5"))
+        XCTAssertEqual(StreamJSONParser.parse(line: #"{"type":"system","subtype":"init","session_id":"abc","model":"claude-opus-5-6","tools":[]}"#),
+                       .started(sessionId: "abc", model: "claude-opus-5-6"))
         XCTAssertEqual(StreamJSONParser.parse(line: #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hel"}},"session_id":"abc"}"#),
                        .textDelta("Hel"))
         XCTAssertEqual(StreamJSONParser.parse(line: #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}}}"#),
@@ -365,5 +365,12 @@ final class MiscTests: XCTestCase {
     func testModels() {
         XCTAssertEqual(ClaudeModel.named("nope").id, ClaudeModel.defaultID)
         XCTAssertEqual(Set(ClaudeModel.all.map(\.id)).count, ClaudeModel.all.count)
+    }
+
+    func testSavedModelMigration() {
+        XCTAssertEqual(ClaudeModel.migrated(nil), ClaudeModel.defaultID)
+        XCTAssertEqual(ClaudeModel.migrated("claude-opus-5-5"), "claude-opus-5-6")
+        XCTAssertEqual(ClaudeModel.migrated("claude-sonnet-5-5"), "claude-sonnet-5-6")
+        for model in ClaudeModel.all { XCTAssertEqual(ClaudeModel.migrated(model.id), model.id) }
     }
 }
