@@ -25,6 +25,8 @@ enum SettingsKey {
     static let chatEffort = "chatEffort"
     /// The hook set we last offered to update an outdated install to (asked once per version).
     static let hooksUpdateOffered = "hooksUpdateOffered"
+    /// Look for new releases on GitHub and install them.
+    static let autoUpdate = "autoUpdate"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -40,6 +42,7 @@ enum SettingsKey {
             showMenuBarIcon: true,
             calendarSource: "all",
             chatEffort: "",
+            autoUpdate: true,
         ])
     }
 }
@@ -311,6 +314,14 @@ final class AppModel: ObservableObject {
             guard let self, self.hooksNeedUpdate else { return }
             self.installHooks()
         }
+    }
+
+    /// True while restarting wouldn't interrupt or lose anything (the notch chat isn't saved anywhere).
+    var canRestartUnnoticed: Bool {
+        (activity == .idle || activity == .sleeping) && permissions.isEmpty && focus.phase == .off
+            && !notch.state.isOpen && !SettingsWindowController.shared.isVisible
+            && !chat.isStreaming && chat.messages.isEmpty && chat.input.isEmpty && chat.pendingAttachments.isEmpty
+            && Date().timeIntervalSince(lastTyping ?? .distantPast) > 600
     }
 
     // MARK: Permission requests

@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
         setUpMainMenu()
         model.start()
+        AppUpdater.shared.start { [model] in model.canRestartUnnoticed }
         applyStatusItemSetting()
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main

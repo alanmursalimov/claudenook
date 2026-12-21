@@ -47,6 +47,10 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; else TAG="v$(cat dist/version.txt)"; fi
           gh release create "$TAG" dist/ClaudeNook.dmg dist/ClaudeNook.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ClaudeNook $TAG" --generate-notes
+      - name: Self-update
+        # Needs GitHub's API, which limits how often shared runners may ask.
+        continue-on-error: true
+        run: scripts/ci-update-test.sh
       - name: Screenshots
         continue-on-error: true
         run: scripts/ci-screenshots.sh

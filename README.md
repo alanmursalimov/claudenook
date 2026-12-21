@@ -82,6 +82,11 @@ The closed notch shows a live activity while Claude works, plus volume, brightne
 
 [image description: the Settings window]
 
+After that, ClaudeNook updates itself: it looks for a new release every few hours and installs it when
+Claude is idle, the notch and Settings are closed and the Code chat is empty. Turn that off, or update by
+hand, under **Updates** in Settings. The app is ad-hoc signed, so macOS may ask for its permissions again
+after an update. If Accessibility looks on but doesn't work, remove ClaudeNook from the list and add it again.
+
 ### Optional
 
 - **Calendar & Reminders**: click "Connect Calendar" in the Box, or allow access in Settings.
@@ -121,5 +126,6 @@ To publish a release, push a tag like `v0.2.0`, or push a commit whose message c
 
 ## Privacy
 
-Everything runs on your Mac. The hook server listens only on `127.0.0.1`. Chat goes through your own
+Everything runs on your Mac. With automatic updates on, ClaudeNook asks GitHub for its latest release; it sends nothing about you.
+The hook server listens only on `127.0.0.1`. Chat goes through your own
 Claude Code or claude.ai session. Google Calendar access is read-only and its tokens stay in your Keychain.

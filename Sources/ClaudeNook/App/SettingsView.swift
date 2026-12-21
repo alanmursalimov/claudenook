@@ -8,6 +8,8 @@ final class SettingsWindowController {
     static let shared = SettingsWindowController()
     private var window: NSWindow?
 
+    var isVisible: Bool { window?.isVisible ?? false }
+
     func show() {
         if window == nil {
             let host = NSHostingController(rootView: SettingsView(model: AppModel.shared))
@@ -28,6 +30,8 @@ final class SettingsWindowController {
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var updater = AppUpdater.shared
+    @AppStorage(SettingsKey.autoUpdate) private var autoUpdate = true
     @AppStorage(SettingsKey.mascotEnabled) private var mascotEnabled = true
     @AppStorage(SettingsKey.showMenuBarIcon) private var showMenuBarIcon = true
     @AppStorage(SettingsKey.mascotSize) private var mascotSize = 2.0
@@ -157,6 +161,24 @@ struct SettingsView: View {
             GoogleCalendarSettingsSection(google: model.calendar.google)
 
             Section {
+                Toggle(isOn: $autoUpdate) {
+                    Text("Update automatically")
+                    Text("Looks for a new version on GitHub every few hours. Installs it and restarts when Claude is idle, the notch and Settings are closed, and the Code chat is empty.")
+                }
+                .onChange(of: autoUpdate) { _, _ in updater.automaticStep() }
+                HStack {
+                    updateStatus.font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                    Spacer()
+                    updateButtons
+                }
+            } header: {
+                Text("Updates")
+            } footer: {
+                Text("After an update, macOS may ask again for Calendar, Reminders, Accessibility and Keychain access.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
                 HStack(spacing: 10) {
                     SparkShape().fill(ClaudeTheme.orange).frame(width: 22, height: 22)
                     VStack(alignment: .leading) {
@@ -174,6 +196,32 @@ struct SettingsView: View {
         .onAppear { refreshStatuses() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshStatuses()
+        }
+    }
+
+    private var updateStatus: Text {
+        switch updater.state {
+        case .idle: return Text("Not checked yet")
+        case .checking: return Text("Checking…")
+        case .upToDate: return Text("You have the latest version")
+        case .available(let version): return Text("Version \(version) is available")
+        case .installing(let version): return Text("Installing \(version)…")
+        case .failed(let message): return Text(message)
+        }
+    }
+
+    @ViewBuilder
+    private var updateButtons: some View {
+        switch updater.state {
+        case .checking, .installing:
+            ProgressView().controlSize(.small)
+        case .available:
+            Button("Update and restart") { updater.install() }
+        case .failed:
+            Button("Download page") { NSWorkspace.shared.open(AppRelease.page) }
+            Button("Check now") { updater.check() }
+        case .idle, .upToDate:
+            Button("Check now") { updater.check() }
         }
     }
 

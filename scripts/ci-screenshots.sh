@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p dist/screens
 defaults write app.claudenook.ClaudeNook didWelcome -bool true
 defaults write app.claudenook.ClaudeNook mascotSize -float 3
+defaults write app.claudenook.ClaudeNook autoUpdate -bool false
 
 cat > /tmp/mouse.swift <<'SWIFT'
 import CoreGraphics
