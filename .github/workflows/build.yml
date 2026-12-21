@@ -48,8 +48,7 @@ jobs:
           gh release create "$TAG" dist/ClaudeNook.dmg dist/ClaudeNook.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ClaudeNook $TAG" --generate-notes
       - name: Self-update
-        # Needs GitHub's API, which limits how often shared runners may ask.
-        continue-on-error: true
+        # After Release, so on a release it installs exactly what was just published.
         run: scripts/ci-update-test.sh
       - name: Screenshots
         continue-on-error: true

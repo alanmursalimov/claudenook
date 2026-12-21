@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import NookCore
 
 /// Updates ClaudeNook from its GitHub releases: check, download, verify, swap the app, relaunch.
@@ -124,11 +123,11 @@ final class AppUpdater: ObservableObject {
     }
 
     private static func latestRelease() async throws -> AppRelease {
-        var request = URLRequest(url: AppRelease.feed, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        var request = URLRequest(url: AppRelease.latest, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpMethod = "HEAD"
+        let (_, response) = try await URLSession.shared.data(for: request)
         try expectOK(response)
-        guard let release = AppRelease(json: data) else { throw UpdateError("GitHub's answer had no usable release.") }
+        guard let release = response.url.flatMap({ AppRelease(page: $0) }) else { throw UpdateError("GitHub has no usable release.") }
         return release
     }
 
@@ -151,12 +150,11 @@ final class AppUpdater: ObservableObject {
         let zip = folder.appendingPathComponent("ClaudeNook.zip")
         try FileManager.default.moveItem(at: temporary, to: zip)
         try expectOK(response)
-        let hash = SHA256.hash(data: try Data(contentsOf: zip)).map { String(format: "%02x", $0) }.joined()
-        guard hash == release.sha256 else { throw UpdateError("The download doesn't match its checksum.") }
 
         let unpacked = folder.appendingPathComponent("unpacked", isDirectory: true)
         try await run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path])
         let app = unpacked.appendingPathComponent("ClaudeNook.app", isDirectory: true)
+        // The signature covers every file, so a damaged download fails here.
         try await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
 
         let plist = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))

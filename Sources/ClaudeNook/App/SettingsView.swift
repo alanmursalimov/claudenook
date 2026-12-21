@@ -218,7 +218,7 @@ struct SettingsView: View {
         case .available:
             Button("Update and restart") { updater.install() }
         case .failed:
-            Button("Download page") { NSWorkspace.shared.open(AppRelease.page) }
+            Button("Download page") { NSWorkspace.shared.open(AppRelease.latest) }
             Button("Check now") { updater.check() }
         case .idle, .upToDate:
             Button("Check now") { updater.check() }

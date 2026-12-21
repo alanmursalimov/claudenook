@@ -18,33 +18,21 @@ final class AppUpdateTests: XCTestCase {
         }
     }
 
-    private let sum = String(repeating: "aB", count: 32)
-
-    private func release(tag: String = "v0.2.4", name: String = "ClaudeNook.zip",
-                         url: String = "https://github.com/alanmursalimov/claudenook/releases/download/v0.2.4/ClaudeNook.zip",
-                         digest: String?) -> AppRelease? {
-        var asset: [String: Any] = ["name": name, "browser_download_url": url]
-        asset["digest"] = digest
-        let dmg: [String: Any] = ["name": "ClaudeNook.dmg", "browser_download_url": "https://example.com/x.dmg"]
-        return AppRelease(json: try! JSONSerialization.data(withJSONObject: ["tag_name": tag, "assets": [dmg, asset]]))
+    func testReleaseFromPage() {
+        let release = AppRelease(page: URL(string: "https://github.com/alanmursalimov/claudenook/releases/tag/v0.2.4")!)
+        XCTAssertEqual(release?.version, version("0.2.4"))
+        XCTAssertEqual(release?.download.absoluteString,
+                       "https://github.com/alanmursalimov/claudenook/releases/download/v0.2.4/ClaudeNook.zip")
     }
 
-    func testReleaseParsing() {
-        let parsed = release(digest: "sha256:\(sum)")
-        XCTAssertEqual(parsed?.version, version("0.2.4"))
-        XCTAssertEqual(parsed?.download.lastPathComponent, "ClaudeNook.zip")
-        XCTAssertEqual(parsed?.sha256, sum.lowercased())
-    }
-
-    func testReleaseRejectsWhatItCannotVerify() {
-        XCTAssertNil(release(digest: nil))
-        XCTAssertNil(release(digest: "md5:abc"))
-        XCTAssertNil(release(digest: "sha256:abc"))
-        XCTAssertNil(release(tag: "nightly", digest: "sha256:\(sum)"))
-        XCTAssertNil(release(name: "Other.zip", digest: "sha256:\(sum)"))
-        XCTAssertNil(release(url: "https://example.com/ClaudeNook.zip", digest: "sha256:\(sum)"))
-        XCTAssertNil(release(url: "http://github.com/alanmursalimov/claudenook/releases/download/v1/ClaudeNook.zip", digest: "sha256:\(sum)"))
-        XCTAssertNil(AppRelease(json: Data("not json".utf8)))
-        XCTAssertNil(AppRelease(json: Data(#"{"message":"API rate limit exceeded"}"#.utf8)))
+    func testOtherPagesAreNoRelease() {
+        for page in ["https://github.com/alanmursalimov/claudenook/releases", // no release yet
+                     "https://github.com/alanmursalimov/claudenook/releases/tag/nightly",
+                     "https://github.com/alanmursalimov/claudenook/releases/tag/v1.0/../../x",
+                     "https://github.com/someone/else/releases/tag/v9.0",
+                     "http://github.com/alanmursalimov/claudenook/releases/tag/v9.0",
+                     "https://example.com/releases/tag/v9.0"] {
+            XCTAssertNil(AppRelease(page: URL(string: page)!), page)
+        }
     }
 }
