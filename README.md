@@ -30,7 +30,9 @@ Hover the notch for a peek, click it to open. The pill at the top switches betwe
 
 When Claude Code asks to run a tool, the notch opens by itself and shows what it wants to do. This
 works from the terminal, the Claude desktop app's Code tab, and the notch chat itself. You get
-**Deny**, **Always allow** (when Claude Code suggests a rule) and **Allow**, or "Answer in terminal".
+**Deny**, **Always allow** (when Claude Code suggests a rule) and **Allow**, or "Answer in Claude Code".
+Plans can be approved the same way, and when Claude asks a multiple-choice question you pick the answer in
+the notch.
 
 [image description: the notch open with "Allow Bash?", the command, and the Deny / Always allow / Allow buttons]
 

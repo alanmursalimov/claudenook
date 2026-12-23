@@ -144,6 +144,14 @@ final class AppModel: ObservableObject {
     private let permissionTimeout: TimeInterval = 300
     /// When the last hook request came in: a Claude app prompt seen at the same time is the same request.
     private var lastHookPermissionAt: Date?
+    /// The last hook request you answered, while the app may still be showing it.
+    private var lastHookAnswer: (info: PermissionRequestInfo, at: Date)?
+    /// App prompts with a card in the notch.
+    private var appPrompts: [UUID: ClaudeAppPrompt] = [:]
+    /// App prompts that a hook request already asks about: no second card for them.
+    private var shadowedPrompts: [ClaudeAppPrompt] = []
+    /// How long the app gets to take its own prompt away after the hook was answered.
+    private let shadowGrace: TimeInterval = 3
 
     private init() {
         SettingsKey.registerDefaults()
@@ -206,7 +214,9 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             switch event {
             case .appeared(let prompt): self.receiveAppPrompt(prompt)
-            case .gone(let id): self.removePermission(id)
+            case .gone(let id):
+                self.shadowedPrompts.removeAll { $0.id == id }
+                self.removePermission(id)
             }
         }
 
@@ -337,6 +347,12 @@ final class AppModel: ObservableObject {
             respond(fromNotchChat ? .deny : .passToTerminal)
             return
         }
+        // The app's prompt was found first: the hook's card takes over, its answer is the reliable one.
+        for card in permissions where card.fromDesktopApp && covers(info, card) {
+            guard let prompt = appPrompts.removeValue(forKey: card.id) else { continue }
+            permissions.removeAll { $0.id == card.id }
+            shadowedPrompts.append(prompt)
+        }
         if permissions.isEmpty { permissionShownAt = Date() }
         permissions.append(PendingPermission(id: id, info: info, respond: respond, receivedAt: Date(),
                                              fromNotchChat: fromNotchChat))
@@ -349,19 +365,72 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The Claude desktop app shows its own permission prompt (its Code tab doesn't run our hook).
-    /// The card's buttons press the app's; nothing is pressed when you answer in the app or it times out.
+    /// Whether this hook request and an app card are the same request.
+    private func covers(_ hook: PermissionRequestInfo, _ card: PendingPermission) -> Bool {
+        DesktopPermission.asksTheSame(card.info, hook)
+            || (DesktopPermission.mayAskTheSame(card.info, hook) && Date().timeIntervalSince(card.receivedAt) < 5)
+    }
+
+    /// The Claude desktop app shows its own permission prompt. When our hook asks about the same thing,
+    /// the hook's card is enough: a second one would look as if the first Allow did nothing.
     private func receiveAppPrompt(_ prompt: ClaudeAppPrompt) {
-        guard !DesktopPermission.isDuplicate(promptSeenAt: prompt.firstSeen, lastHookRequestAt: lastHookPermissionAt),
-              !permissions.contains(where: { $0.id == prompt.id })
-        else { return }
+        let pendingHooks = permissions.filter { !$0.fromDesktopApp }
+        let waiting = pendingHooks.contains { DesktopPermission.mayAskTheSame(prompt.info, $0.info) }
+        let answered = lastHookAnswer.map {
+            Date().timeIntervalSince($0.at) < shadowGrace && DesktopPermission.mayAskTheSame(prompt.info, $0.info)
+        } ?? false
+        if waiting || answered
+            || DesktopPermission.isDuplicate(promptSeenAt: prompt.firstSeen, lastHookRequestAt: lastHookPermissionAt) {
+            shadowedPrompts.append(prompt)
+            // With a hook card still open, its answer settles this one.
+            if pendingHooks.isEmpty { settleShadowsLater() }
+            return
+        }
+        showAppPrompt(prompt)
+    }
+
+    private func settleShadowsLater(answer: (info: PermissionRequestInfo, decision: PermissionDecision)? = nil) {
+        guard !shadowedPrompts.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + shadowGrace) { [weak self] in self?.settleShadows(answer) }
+    }
+
+    /// A hook request is done, so the app's prompt for it should be gone. One that is still there either
+    /// didn't take the hook's answer (press its button), or was about something else (show it).
+    private func settleShadows(_ answer: (info: PermissionRequestInfo, decision: PermissionDecision)?) {
+        let pendingHooks = permissions.filter { !$0.fromDesktopApp }
+        for prompt in shadowedPrompts
+        where !pendingHooks.contains(where: { DesktopPermission.mayAskTheSame(prompt.info, $0.info) }) {
+            shadowedPrompts.removeAll { $0.id == prompt.id }
+            // You chose to answer in the app: don't bring the card back.
+            if let answer, answer.decision == .passToTerminal,
+               DesktopPermission.mayAskTheSame(prompt.info, answer.info) { continue }
+            guard let answer, DesktopPermission.asksTheSame(prompt.info, answer.info) else {
+                showAppPrompt(prompt)
+                continue
+            }
+            switch answer.decision {
+            case .allow:
+                desktopWatcher.press(prompt, .allow)
+            case .allowAlways:
+                desktopWatcher.press(prompt, prompt.alwaysButton != nil ? .allowAlways : .allow)
+            case .deny:
+                desktopWatcher.press(prompt, .deny)
+            case .answer, .passToTerminal:
+                break // you're answering it in the app
+            }
+        }
+    }
+
+    /// The card's buttons press the app's; nothing is pressed when you answer in the app or it times out.
+    private func showAppPrompt(_ prompt: ClaudeAppPrompt) {
+        guard !permissions.contains(where: { $0.id == prompt.id }) else { return }
         let watcher = desktopWatcher
         var pending = PendingPermission(id: prompt.id, info: prompt.info, respond: { decision in
             switch decision {
             case .allow: watcher.press(prompt, .allow)
             case .allowAlways: watcher.press(prompt, .allowAlways)
             case .deny: watcher.press(prompt, .deny)
-            case .passToTerminal: break // answered in the app (or timed out): leave it to the app
+            case .answer, .passToTerminal: break // answered in the app (or timed out): leave it to the app
             }
         }, receivedAt: Date())
         pending.fromDesktopApp = true
@@ -370,6 +439,7 @@ final class AppModel: ObservableObject {
         pending.appAlwaysLabel = prompt.alwaysLabel
         if permissions.isEmpty { permissionShownAt = Date() }
         permissions.append(pending)
+        appPrompts[prompt.id] = prompt
         notch.showPermissions()
         let id = prompt.id
         DispatchQueue.main.asyncAfter(deadline: .now() + permissionTimeout) { [weak self] in
@@ -385,13 +455,18 @@ final class AppModel: ObservableObject {
         if !force && index == 0 && Date().timeIntervalSince(permissionShownAt) < 0.4 { return }
         let pending = permissions.remove(at: index)
         if index == 0 { permissionShownAt = Date() }
+        appPrompts[id] = nil
         pending.respond(decision)
 
         let info = pending.info
+        if !pending.fromDesktopApp {
+            lastHookAnswer = (info: info, at: Date())
+            settleShadowsLater(answer: (info: info, decision: decision))
+        }
         // App prompts have no Claude Code session to update (their busy state comes from the watcher).
         let trackedDecision: PermissionDecision = pending.fromDesktopApp ? .passToTerminal : decision
         switch trackedDecision {
-        case .allow, .allowAlways:
+        case .allow, .allowAlways, .answer:
             tracker.apply(HookEvent(kind: .permissionAnswered(info.toolName), sessionId: info.sessionId, cwd: info.cwd, agentId: info.agentId), at: Date())
         case .deny:
             // The tool won't run (no PostToolUse), and Claude carries on with the refusal.
@@ -407,8 +482,11 @@ final class AppModel: ObservableObject {
     /// prompt left its window.
     private func removePermission(_ id: UUID) {
         guard let index = permissions.firstIndex(where: { $0.id == id }) else { return }
-        permissions.remove(at: index)
+        let removed = permissions.remove(at: index)
         if index == 0 { permissionShownAt = Date() }
+        appPrompts[id] = nil
+        // Answered somewhere else: leave the app's prompt for it alone.
+        if !removed.fromDesktopApp { settleShadowsLater(answer: (info: removed.info, decision: .passToTerminal)) }
         if permissions.isEmpty { notch.permissionsFinished() }
     }
 

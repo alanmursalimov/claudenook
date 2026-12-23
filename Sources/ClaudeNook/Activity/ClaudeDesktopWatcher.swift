@@ -263,7 +263,7 @@ final class ClaudeDesktopWatcher {
 
 // MARK: - Permission prompts
 
-/// A permission prompt the Claude app shows in its own window (its Code tab doesn't run the
+/// A permission prompt the Claude app shows in its own window (it doesn't always run the
 /// `PermissionRequest` hook), found through Accessibility. Answering it presses the app's button.
 final class ClaudeAppPrompt {
     let id = UUID()
@@ -372,8 +372,16 @@ extension ClaudeDesktopWatcher {
         var tried: [AXUIElement] = []
         var shown = original
         if currentSignature(of: original) != original.signature {
-            guard let rebuilt = freshPrompt(like: original) else {
-                log.append("  failed: the prompt is gone or changed; nothing pressed")
+            let rebuilt: ClaudeAppPrompt
+            switch search(for: original) {
+            case .same(let found):
+                rebuilt = found
+            case .none:
+                // Answered elsewhere (in the app, or by the hook): nothing left to do.
+                log.append("  the prompt is already gone; nothing pressed")
+                return true
+            case .other:
+                log.append("  failed: the prompt changed; nothing pressed")
                 return false
             }
             log.append("  the prompt was rebuilt; using its new elements")
@@ -489,15 +497,27 @@ extension ClaudeDesktopWatcher {
         }
     }
 
-    /// Searches the app's windows for a prompt with the same buttons and texts as `prompt`.
+    private enum PromptSearch {
+        case same(ClaudeAppPrompt)
+        /// Another prompt is there, or the windows were too big to search completely.
+        case other
+        case none
+    }
+
     private func freshPrompt(like prompt: ClaudeAppPrompt) -> ClaudeAppPrompt? {
-        guard let app = Self.claudeApp() else { return nil }
+        if case .same(let found) = search(for: prompt) { return found }
+        return nil
+    }
+
+    /// Searches the app's windows for a prompt with the same buttons and texts as `prompt`.
+    private func search(for prompt: ClaudeAppPrompt) -> PromptSearch {
+        guard let app = Self.claudeApp() else { return .none }
         var roots: [AXUIElement] = []
         if let promptAnchor, string(promptAnchor, kAXRoleAttribute as String) != nil { roots.append(promptAnchor) }
         if let anchor, string(anchor, kAXRoleAttribute as String) != nil { roots.append(parent(of: anchor) ?? anchor) }
         for root in roots {
             var scan = ButtonScan(budget: 800)
-            if let found = scanForPrompt(root, scan: &scan), found.signature == prompt.signature { return found }
+            if let found = scanForPrompt(root, scan: &scan), found.signature == prompt.signature { return .same(found) }
         }
         var value: CFTypeRef?
         AXUIElementCopyAttributeValue(AXUIElementCreateApplication(app.processIdentifier),
@@ -508,11 +528,11 @@ extension ClaudeDesktopWatcher {
         var scan = ButtonScan(budget: 5000)
         for window in windows {
             if let found = scanForPrompt(window, scan: &scan) {
-                return found.signature == prompt.signature ? found : nil
+                return found.signature == prompt.signature ? .same(found) : .other
             }
-            if scan.budget <= 0 { break }
+            if scan.budget <= 0 { return .other }
         }
-        return nil
+        return windows.isEmpty ? .other : .none
     }
 
     /// The nearest AXButton above the element (three levels) and below it (breadth-first).

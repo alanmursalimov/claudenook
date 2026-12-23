@@ -1,6 +1,68 @@
 import XCTest
 @testable import NookCore
 
+final class PermissionInputEchoTests: XCTestCase {
+    private func decision(_ json: String, _ answer: PermissionDecision) throws -> [String: Any]? {
+        let info = try XCTUnwrap(PermissionRequestInfo.decode(Data(json.utf8)))
+        let body = info.responseBody(for: answer)
+        guard !body.isEmpty else { return nil }
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let output = try XCTUnwrap(object["hookSpecificOutput"] as? [String: Any])
+        return output["decision"] as? [String: Any]
+    }
+
+    private let question = #"""
+    {"hook_event_name":"PermissionRequest","session_id":"s","tool_name":"AskUserQuestion","tool_input":{"questions":[
+      {"question":"Which one?","header":"Pick","multiSelect":true,
+       "options":[{"label":"A","description":"a"},{"label":"B","description":"b"},{"label":"C","description":""}]}]}}
+    """#
+
+    /// Claude Code ignores "allow" for a plan unless its input comes back.
+    func testPlanSendsItsInputBack() throws {
+        let plan = #"{"session_id":"s","tool_name":"ExitPlanMode","tool_input":{"plan":"do it","planFilePath":"/p.md"}}"#
+        let allow = try XCTUnwrap(try decision(plan, .allow))
+        XCTAssertEqual(allow["updatedInput"] as? [String: String], ["plan": "do it", "planFilePath": "/p.md"])
+        XCTAssertNil(try decision(plan, .deny)?["updatedInput"])
+        let bash = #"{"session_id":"s","tool_name":"Bash","tool_input":{"command":"ls"}}"#
+        XCTAssertNil(try decision(bash, .allow)?["updatedInput"])
+    }
+
+    func testQuestionAnswers() throws {
+        let info = try XCTUnwrap(PermissionRequestInfo.decode(Data(question.utf8)))
+        XCTAssertFalse(info.prefersTerminal)
+        let first = try XCTUnwrap(info.questions.first)
+        XCTAssertTrue(first.multiSelect)
+        XCTAssertNil(first.options[2].description)
+        XCTAssertEqual(first.answer(picked: [2, 0]), "A, C")
+
+        let answered = try XCTUnwrap(try decision(question, .answer(["Which one?": "B"])))
+        XCTAssertEqual(answered["behavior"] as? String, "allow")
+        let input = try XCTUnwrap(answered["updatedInput"] as? [String: Any])
+        XCTAssertEqual(input["answers"] as? [String: String], ["Which one?": "B"])
+        XCTAssertEqual((input["questions"] as? [[String: Any]])?.count, 1)
+        // "Allow" isn't an answer.
+        XCTAssertNil(try decision(question, .allow))
+    }
+
+    func testAlwaysAllowLeavesTheSessionModeAlone() {
+        let rule: [String: Any] = ["type": "addRules"]
+        let mode: [String: Any] = ["type": "setMode", "mode": "acceptEdits"]
+        XCTAssertEqual(PermissionDecision.alwaysUpdates([rule, mode]).count, 1)
+        XCTAssertEqual(PermissionDecision.alwaysUpdates([mode]).count, 1)
+    }
+
+    func testMatchesAppPromptWithHookRequest() {
+        func info(_ tool: String, _ detail: String) -> PermissionRequestInfo {
+            PermissionRequestInfo(sessionId: "s", cwd: nil, toolName: tool, title: tool, detail: detail)
+        }
+        XCTAssertTrue(DesktopPermission.asksTheSame(info("", "swift build -c…"), info("Bash", "swift build -c release")))
+        XCTAssertFalse(DesktopPermission.asksTheSame(info("Bash", "rm -rf build"), info("Bash", "swift test")))
+        XCTAssertTrue(DesktopPermission.mayAskTheSame(info("Bash", "rm -rf build"), info("Bash", "swift test")))
+        for clock in ["12s", "1m 05s", "0:42", "(3.5 s)"] { XCTAssertTrue(DesktopPermission.isClock(clock), clock) }
+        for text in ["ls", "12 files", "make 3s"] { XCTAssertFalse(DesktopPermission.isClock(text), text) }
+    }
+}
+
 final class PermissionRequestInfoTests: XCTestCase {
     private func decode(_ json: String) -> PermissionRequestInfo? {
         PermissionRequestInfo.decode(Data(json.utf8))

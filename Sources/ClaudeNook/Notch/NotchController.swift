@@ -58,6 +58,8 @@ enum NotchSizes {
     static let boxSessionsExtra: CGFloat = 34
     /// A Claude Code permission request (approve / deny).
     static let permission = CGSize(width: 460, height: 200)
+    /// A question with a list of answers.
+    static let question = CGSize(width: 460, height: 300)
     /// How far the live activity sticks out on each side of the notch.
     static let wing: CGFloat = 84
     /// The concave "ears" where the panel meets the top of the screen.
@@ -69,8 +71,9 @@ enum NotchSizes {
     static let peekBelow: CGFloat = 24
 
     /// Size of the open panel; shared by the controller and the view so they never disagree.
-    static func open(mode: NookMode, chatKind: ChatKind, hasSessions: Bool, hasPermission: Bool = false) -> CGSize {
-        if hasPermission { return permission }
+    static func open(mode: NookMode, chatKind: ChatKind, hasSessions: Bool,
+                     pending: PendingPermission? = nil) -> CGSize {
+        if let pending { return pending.info.questions.isEmpty ? permission : question }
         switch mode {
         case .claude:
             return chatKind == .web ? webChat : chat
@@ -150,7 +153,7 @@ final class NotchController {
     /// Size of the open panel for the current mode.
     var openSize: CGSize {
         NotchSizes.open(mode: model.mode, chatKind: model.chatKind, hasSessions: !model.sessions.isEmpty,
-                        hasPermission: !model.permissions.isEmpty)
+                        pending: model.permissions.first)
     }
 
     func openRect() -> NSRect { topRect(openSize) }

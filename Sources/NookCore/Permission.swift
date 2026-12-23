@@ -17,11 +17,19 @@ public struct PermissionRequestInfo: Equatable, Sendable {
     public let suggestions: Data?
     /// Set when a subagent asks.
     public let agentId: String?
+    /// The questions of an `AskUserQuestion` call, answered with `.answer`.
+    public let questions: [PermissionQuestion]
+    /// The tool's input exactly as Claude Code sent it, kept only for `inputEchoTools`.
+    let toolInput: Data?
+
+    /// Claude Code ignores a plain "allow" for these (its prompt just stays): the answer must carry
+    /// the tool's input as `updatedInput`.
+    static let inputEchoTools: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
 
     public var hasAlwaysOption: Bool { suggestions != nil }
 
     /// Tools that need the real Claude Code UI (answering them from the notch would skip their question).
-    public var prefersTerminal: Bool { toolName == "AskUserQuestion" }
+    public var prefersTerminal: Bool { toolName == "AskUserQuestion" && (questions.isEmpty || toolInput == nil) }
 
     /// Folder name of the project, e.g. "claudenook".
     public var projectName: String {
@@ -29,7 +37,8 @@ public struct PermissionRequestInfo: Equatable, Sendable {
     }
 
     public init(sessionId: String, cwd: String?, toolName: String, mcpServer: String? = nil, title: String,
-                detail: String, description: String? = nil, suggestions: Data? = nil, agentId: String? = nil) {
+                detail: String, description: String? = nil, suggestions: Data? = nil, agentId: String? = nil,
+                questions: [PermissionQuestion] = [], toolInput: Data? = nil) {
         self.sessionId = sessionId
         self.cwd = cwd
         self.toolName = toolName
@@ -39,6 +48,8 @@ public struct PermissionRequestInfo: Equatable, Sendable {
         self.description = description
         self.suggestions = suggestions
         self.agentId = agentId
+        self.questions = questions
+        self.toolInput = toolInput
     }
 
     static let maxDetail = 4000
@@ -85,7 +96,10 @@ public struct PermissionRequestInfo: Equatable, Sendable {
         return PermissionRequestInfo(sessionId: sessionId, cwd: cwd, toolName: tool, mcpServer: server,
                                      title: title, detail: detail, description: description,
                                      suggestions: suggestions,
-                                     agentId: (json["agent_id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                                     agentId: (json["agent_id"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                     questions: tool == "AskUserQuestion" ? PermissionQuestion.decode(input) : [],
+                                     toolInput: inputEchoTools.contains(tool)
+                                         ? try? JSONSerialization.data(withJSONObject: input) : nil)
     }
 
     private static func describe(tool: String, input: [String: Any], server: String?,
@@ -174,7 +188,9 @@ public struct PermissionRequestInfo: Equatable, Sendable {
 
     /// The hook's stdout for this request and decision (empty = no decision).
     public func responseBody(for decision: PermissionDecision) -> Data {
-        decision.responseBody(suggestions: suggestions)
+        // A question needs an answer; "allow" alone would leave it open.
+        if toolName == "AskUserQuestion", decision == .allow || decision == .allowAlways { return Data() }
+        return decision.responseBody(suggestions: suggestions, toolInput: toolInput)
     }
 }
 
@@ -184,24 +200,35 @@ public enum PermissionDecision: Equatable, Sendable {
     /// Allow, and add the rule Claude Code suggested (`permission_suggestions`).
     case allowAlways
     case deny
+    /// Answers to an `AskUserQuestion` call: question text to the chosen label(s).
+    case answer([String: String])
     /// No decision: Claude Code shows its own prompt in the terminal.
     case passToTerminal
 
     public static let denyMessage = "Denied from ClaudeNook"
 
     /// JSON the `PermissionRequest` hook prints on stdout. Empty for `.passToTerminal`.
-    public func responseBody(suggestions: Data?) -> Data {
+    /// - Parameter toolInput: sent back as `updatedInput` with every kind of "allow", for tools that need it.
+    public func responseBody(suggestions: Data?, toolInput: Data? = nil) -> Data {
         var decision: [String: Any]
+        let input = toolInput.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         switch self {
         case .passToTerminal:
             return Data()
         case .allow:
             decision = ["behavior": "allow"]
+            if let input { decision["updatedInput"] = input }
         case .allowAlways:
             decision = ["behavior": "allow"]
+            if let input { decision["updatedInput"] = input }
             if let suggestions, let list = try? JSONSerialization.jsonObject(with: suggestions) as? [Any], !list.isEmpty {
-                decision["updatedPermissions"] = list
+                decision["updatedPermissions"] = Self.alwaysUpdates(list)
             }
+        case .answer(let answers):
+            // Without the questions there is nothing to answer: let Claude Code ask itself.
+            guard var input else { return Data() }
+            input["answers"] = answers
+            decision = ["behavior": "allow", "updatedInput": input]
         case .deny:
             decision = ["behavior": "deny", "message": Self.denyMessage]
         }
@@ -212,5 +239,14 @@ public enum PermissionDecision: Equatable, Sendable {
             ] as [String: Any],
         ]
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+    }
+
+    /// Next to a rule for this tool, Claude Code may also suggest switching the whole session to another
+    /// permission mode. "Always allow" is about the rule, so the mode switch stays out; it is only used
+    /// when there is no rule (then it is what "always" means, e.g. for edits).
+    static func alwaysUpdates(_ suggestions: [Any]) -> [Any] {
+        func type(_ item: Any) -> String? { (item as? [String: Any])?["type"] as? String }
+        guard suggestions.contains(where: { type($0) == "addRules" }) else { return suggestions }
+        return suggestions.filter { type($0) != "setMode" }
     }
 }

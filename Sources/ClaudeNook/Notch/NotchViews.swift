@@ -37,7 +37,7 @@ struct NotchRootView: View {
 
     private var openSize: CGSize {
         NotchSizes.open(mode: model.mode, chatKind: model.chatKind, hasSessions: !model.sessions.isEmpty,
-                        hasPermission: !model.permissions.isEmpty)
+                        pending: model.permissions.first)
     }
 
     private var shapeSize: CGSize {

@@ -11,8 +11,8 @@ public enum PermissionButtonKind: Equatable, Sendable {
     public var isAllow: Bool { self == .allow || self == .allowAlways }
 }
 
-/// Pure helpers for the permission prompts the Claude desktop app shows itself (its Code tab doesn't
-/// run the `PermissionRequest` hook). The app finds them through Accessibility; this reads what it found.
+/// Pure helpers for the permission prompts the Claude desktop app shows itself (only some of its versions
+/// also run the `PermissionRequest` hook). The app finds them through Accessibility; this reads what it found.
 public enum DesktopPermission {
     /// Session id of requests read from the Claude app (the app doesn't tell which session asks).
     public static let sessionId = "claude-desktop-app"
@@ -117,6 +117,28 @@ public enum DesktopPermission {
         return abs(promptSeenAt.timeIntervalSince(lastHookRequestAt)) <= window
     }
 
+    /// Whether the app's prompt and a hook request ask for the same thing, by what they are about
+    /// (the app may shorten it or show only the file name).
+    public static func asksTheSame(_ app: PermissionRequestInfo, _ hook: PermissionRequestInfo) -> Bool {
+        func plain(_ text: String) -> String { String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        let shown = plain(app.detail)
+        let asked = plain(hook.detail)
+        guard shown.count >= 4, asked.count >= 4 else { return !shown.isEmpty && shown == asked }
+        return shown.contains(asked) || asked.contains(shown)
+    }
+
+    /// Whether they could be the same request: also when the app's text says nothing certain.
+    public static func mayAskTheSame(_ app: PermissionRequestInfo, _ hook: PermissionRequestInfo) -> Bool {
+        app.toolName.isEmpty || app.toolName == hook.toolName || asksTheSame(app, hook)
+    }
+
+    /// A running clock ("12s", "1m 05s", "0:42"). It changes all the time, so it can't be part of what
+    /// identifies a prompt.
+    static func isClock(_ line: String) -> Bool {
+        line.range(of: #"^\(?(\d+(:\d{2})+|(\d+([.,]\d+)?\s?(h|m|min|s|sec|secs|seconds)\s?)+)( ago)?\)?$"#,
+                   options: .regularExpression) != nil
+    }
+
     /// Identifies one prompt across polls: its buttons and what it asks about.
     public static func signature(buttonLabels: [String], info: PermissionRequestInfo) -> String {
         (buttonLabels + [info.toolName, info.detail]).joined(separator: "\u{1F}")
@@ -134,7 +156,8 @@ public enum DesktopPermission {
         var lines: [String] = []
         for text in texts {
             let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty, !labels.contains(line.lowercased()), lines.last != line else { continue }
+            guard !line.isEmpty, !labels.contains(line.lowercased()), lines.last != line,
+                  !isClock(line) else { continue }
             lines.append(line)
             if lines.count >= 24 { break }
         }
