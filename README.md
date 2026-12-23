@@ -122,7 +122,7 @@ scripts/bundle.sh
 `bundle.sh` builds a universal `dist/ClaudeNook.app`, `dist/ClaudeNook.zip` and `dist/ClaudeNook.dmg`.
 For quick runs during development, `swift run ClaudeNook` works too (it shows a Dock icon then).
 
-To publish a release, push a tag like `v0.2.0`, or push a commit whose message contains `[release]`; the version then comes from `VERSION` in `scripts/bundle.sh`. CI builds the app and attaches the .dmg to a GitHub Release.
+To publish a release, push a tag like `v0.3.0`, or push a commit whose message contains `[release]`; the version then comes from `VERSION` in `scripts/bundle.sh`. CI builds the app and attaches the .dmg to a GitHub Release.
 
 ## How it's put together
 
