@@ -43,7 +43,15 @@ the notch.
   Calendar, or both.
 - **System**: CPU, RAM and GPU with small graphs, plus battery.
 - **AirDrop**: drag files onto the notch and drop them. The notch opens on its own while you drag.
+- **Now playing**: Spotify or Apple Music with artwork, progress and play / pause / skip. macOS asks once
+  whether ClaudeNook may control the player.
+- **Weather** for a city you type in, a **quick note**, a **world clock**, **favourite apps** and your
+  **clipboard history** (kept in memory only; password managers' entries are skipped).
 - Focus timer, "Ask about clipboard", and a list of running Claude Code sessions.
+
+**Make it yours**: press **Customize** under the cards, click a card to swap it, ✕ to remove it or + to add
+one. There are three columns with up to three widgets each; Calendar and System take a whole column. The same
+choices, plus the weather city, clock cities and favourite apps, are under **Box** in Settings.
 
 [image description: the Box tab with the week calendar, events, and the CPU/RAM/GPU graphs]
 
@@ -131,3 +139,6 @@ To publish a release, push a tag like `v0.2.0`, or push a commit whose message c
 Everything runs on your Mac. With automatic updates on, ClaudeNook asks GitHub for its latest release; it sends nothing about you.
 The hook server listens only on `127.0.0.1`. Chat goes through your own
 Claude Code or claude.ai session. Google Calendar access is read-only and its tokens stay in your Keychain.
+The Weather widget sends the city you search for, then its rounded coordinates, to
+[Open-Meteo](https://open-meteo.com); nothing before you pick a city.
+Now playing loads the cover from Spotify's servers.

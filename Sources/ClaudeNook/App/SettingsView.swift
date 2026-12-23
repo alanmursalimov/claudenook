@@ -143,6 +143,8 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            BoxSettingsSection()
+
             Section("Calendar & Reminders") {
                 LabeledContent("Calendar") { accessLabel(calendarStatus) }
                 LabeledContent("Reminders") { accessLabel(remindersStatus) }
@@ -174,7 +176,7 @@ struct SettingsView: View {
             } header: {
                 Text("Updates")
             } footer: {
-                Text("After an update, macOS may ask again for Calendar, Reminders, Accessibility and Keychain access.")
+                Text("After an update, macOS may ask again for Calendar, Reminders, Accessibility, Automation (Now playing) and Keychain access.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

@@ -32,6 +32,8 @@
     <string>ClaudeNook shows your open reminders in the notch and lets you tick them off.</string>
     <key>NSRemindersUsageDescription</key>
     <string>ClaudeNook shows your open reminders in the notch and lets you tick them off.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>ClaudeNook shows what Spotify or Music is playing in the notch and lets you play, pause and skip.</string>
     <key>NSHumanReadableCopyright</key>
     <string>A personal notch app. Not affiliated with Anthropic.</string>
 </dict>

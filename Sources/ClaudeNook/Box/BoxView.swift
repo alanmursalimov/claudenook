@@ -3,42 +3,137 @@ import SwiftUI
 import UniformTypeIdentifiers
 import NookCore
 
-/// NotchNook-style widgets: calendar, system stats, AirDrop, focus timer, Claude Code sessions.
+/// NotchNook-style widgets in up to three columns, arranged the way you like (`BoxLayoutStore`),
+/// with the running Claude Code sessions below.
 struct BoxView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: NotchViewState
+    @ObservedObject private var store = BoxLayoutStore.shared
     @State private var dropTargeted = false
+    /// Files (not text or anything else) are being dragged over the notch.
+    @State private var draggingFiles = false
+    @State private var editing = false
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                CalendarCard(calendar: model.calendar)
-                    .frame(width: 236)
-                StatsCard(stats: model.stats, battery: model.battery)
-                    .frame(width: 150)
-                VStack(spacing: 8) {
-                    AirDropCard(active: dropTargeted || state.dragActive) { model.pickFilesForAirDrop() }
-                    FocusCard(model: model)
-                    ClipboardButton { model.askAboutClipboard() }
+            ZStack {
+                if editing {
+                    BoxEditView { setEditing(false) }.transition(.opacity)
+                } else {
+                    columns.transition(.opacity)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             if !model.sessions.isEmpty {
                 SessionsStrip(sessions: model.sessions)
                     .frame(height: 26)
             }
         }
+        .overlay(alignment: .bottom) {
+            // Sits in the free 12 pt below the cards, so it takes no room from them.
+            if !editing {
+                CustomizeButton { setEditing(true) }
+                    .offset(y: CustomizeButton.height)
+            }
+        }
+        .overlay {
+            if showDropHint {
+                DropHint().transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: showDropHint)
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
             loadURLs(providers) { model.airDrop($0) }
             return true
         }
-        .onAppear {
-            model.stats.start()
-            model.calendar.reload()
+        .onChange(of: state.dragActive, initial: true) { _, active in
+            draggingFiles = active && Self.dragHasFiles
         }
-        .onDisappear {
-            model.stats.stop()
-            model.calendar.resetToCurrentWeek()
+    }
+
+    private func setEditing(_ on: Bool) {
+        withAnimation(.easeOut(duration: 0.15)) { editing = on }
+    }
+
+    // MARK: Cards
+
+    private var columns: some View {
+        let layout = store.layout
+        return HStack(spacing: 8) {
+            ForEach(layout.shownColumns, id: \.self) { index in
+                let flexible = layout.isFlexible(index)
+                column(layout.columns[index])
+                    .frame(width: flexible ? nil : fixedWidth(layout.columns[index]))
+                    .frame(maxWidth: flexible ? .infinity : nil)
+            }
         }
+    }
+
+    private func fixedWidth(_ widgets: [BoxWidget]) -> CGFloat {
+        widgets.first == .calendar ? 236 : 150
+    }
+
+    @ViewBuilder
+    private func column(_ widgets: [BoxWidget]) -> some View {
+        if widgets.count == 1, let widget = widgets.first {
+            card(widget, size: .tall)
+        } else {
+            VStack(spacing: 8) {
+                ForEach(widgets) { widget in
+                    let height = stackedHeight(widget, in: widgets)
+                    card(widget, size: .compact)
+                        .frame(height: height)
+                        .frame(maxHeight: height == nil ? .infinity : nil)
+                }
+            }
+        }
+    }
+
+    /// Next to the AirDrop card, which looks good at any height, the two small cards stay small.
+    /// Otherwise (nil) everything in the column is equally high.
+    private func stackedHeight(_ widget: BoxWidget, in widgets: [BoxWidget]) -> CGFloat? {
+        guard widgets.contains(.airdrop) else { return nil }
+        switch widget {
+        case .focus: return 40
+        case .clipboard: return 28
+        default: return nil
+        }
+    }
+
+    @ViewBuilder
+    private func card(_ widget: BoxWidget, size: BoxCardSize) -> some View {
+        switch widget {
+        case .calendar:
+            CalendarCard(calendar: model.calendar)
+                .onAppear { model.calendar.reload() }
+                .onDisappear { model.calendar.resetToCurrentWeek() }
+        case .system:
+            // Only sampled while the card is there.
+            StatsCard(stats: model.stats, battery: model.battery)
+                .onAppear { model.stats.start() }
+                .onDisappear { model.stats.stop() }
+        case .airdrop:
+            AirDropCard(active: dropTargeted || state.dragActive) { model.pickFilesForAirDrop() }
+        case .focus:
+            FocusCard(model: model, tall: size == .tall)
+        case .clipboard:
+            ClipboardButton(tall: size == .tall) { model.askAboutClipboard() }
+        case .music, .weather, .notes, .worldClock, .apps, .clipboardHistory:
+            BoxExtraWidgetView(widget: widget, size: size)
+                // A text field would take the dropped file (as its path) instead of AirDrop.
+                .disabled(draggingFiles)
+        }
+    }
+
+    // MARK: Dropping files
+
+    /// Without the AirDrop card nothing else says that you can drop files here.
+    private var showDropHint: Bool {
+        (dropTargeted || draggingFiles) && (editing || !store.layout.contains(.airdrop))
+    }
+
+    private static var dragHasFiles: Bool {
+        NSPasteboard(name: .drag).types?.contains(.fileURL) ?? false
     }
 
     private func loadURLs(_ providers: [NSItemProvider], completion: @escaping ([URL]) -> Void) {
@@ -787,7 +882,7 @@ private struct ReminderRow: View {
 }
 
 /// Secondary pill next to `PillButtonStyle`.
-private struct QuietPillButtonStyle: ButtonStyle {
+struct QuietPillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(ClaudeTheme.sans(10.5, weight: .semibold))
@@ -926,31 +1021,64 @@ private struct AirDropCard: View {
     }
 }
 
+/// Shown over the Box while files are dragged and the AirDrop card isn't there.
+private struct DropHint: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.black.opacity(0.65))
+            AirDropCard(active: true) {}
+                .frame(width: 240, height: 96)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 private struct FocusCard: View {
     @ObservedObject var model: AppModel
+    /// The card has a column to itself.
+    var tall = false
 
     var body: some View {
         let focus = model.focus
         Button { model.toggleFocus() } label: {
-            HStack(spacing: 8) {
-                Image(systemName: focus.phase == .off ? "timer" : (focus.phase == .focus ? "stop.circle.fill" : "cup.and.saucer.fill"))
-                    .font(.system(size: 14))
-                    .foregroundStyle(ClaudeTheme.orange)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title(focus)).font(ClaudeTheme.sans(11, weight: .semibold)).foregroundStyle(ClaudeTheme.cream)
-                    Text(subtitle(focus)).font(ClaudeTheme.sans(9.5)).monospacedDigit().foregroundStyle(ClaudeTheme.secondary)
-                }
-                Spacer(minLength: 0)
+            Group {
+                if tall { tallLabel(focus) } else { rowLabel(focus) }
             }
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity)
-            .frame(height: 40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(ClaudeTheme.card))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(ClaudeTheme.stroke))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(focus.phase == .off ? "25 minutes of focus, Claude works with you" : "Stop the timer")
+    }
+
+    private func rowLabel(_ focus: FocusTimer) -> some View {
+        HStack(spacing: 8) {
+            icon(focus, size: 14)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title(focus)).font(ClaudeTheme.sans(11, weight: .semibold)).foregroundStyle(ClaudeTheme.cream)
+                Text(subtitle(focus)).font(ClaudeTheme.sans(9.5)).monospacedDigit().foregroundStyle(ClaudeTheme.secondary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func tallLabel(_ focus: FocusTimer) -> some View {
+        VStack(spacing: 6) {
+            icon(focus, size: 26)
+            Text(title(focus)).font(ClaudeTheme.serif(14, weight: .medium)).foregroundStyle(ClaudeTheme.cream)
+            Text(subtitle(focus)).font(ClaudeTheme.sans(10.5)).monospacedDigit().foregroundStyle(ClaudeTheme.secondary)
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    private func icon(_ focus: FocusTimer, size: CGFloat) -> some View {
+        Image(systemName: focus.phase == .off ? "timer" : (focus.phase == .focus ? "stop.circle.fill" : "cup.and.saucer.fill"))
+            .font(.system(size: size))
+            .foregroundStyle(ClaudeTheme.orange)
     }
 
     private func title(_ focus: FocusTimer) -> String {
@@ -970,20 +1098,19 @@ private struct FocusCard: View {
 }
 
 private struct ClipboardButton: View {
+    /// The button has a column to itself.
+    let tall: Bool
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                SparkShape().fill(ClaudeTheme.orange).frame(width: 11, height: 11)
-                Text("Ask about clipboard").font(ClaudeTheme.sans(10.5, weight: .semibold))
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold))
+            Group {
+                if tall { tallLabel } else { rowLabel }
             }
             .foregroundStyle(ClaudeTheme.cream)
             .padding(.horizontal, 10)
-            .frame(height: 28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(hovering ? ClaudeTheme.cardHigh : ClaudeTheme.card))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ClaudeTheme.stroke))
@@ -992,6 +1119,26 @@ private struct ClipboardButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help("Open the chat with what's on your clipboard")
+    }
+
+    private var rowLabel: some View {
+        HStack(spacing: 6) {
+            SparkShape().fill(ClaudeTheme.orange).frame(width: 11, height: 11)
+            Text("Ask about clipboard").font(ClaudeTheme.sans(10.5, weight: .semibold))
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold))
+        }
+    }
+
+    private var tallLabel: some View {
+        VStack(spacing: 6) {
+            SparkShape().fill(ClaudeTheme.orange).frame(width: 26, height: 26)
+            Text("Ask about clipboard").font(ClaudeTheme.serif(14, weight: .medium))
+            Text("Opens the chat with what you copied")
+                .font(ClaudeTheme.sans(10.5))
+                .foregroundStyle(ClaudeTheme.secondary)
+        }
+        .multilineTextAlignment(.center)
     }
 }
 
