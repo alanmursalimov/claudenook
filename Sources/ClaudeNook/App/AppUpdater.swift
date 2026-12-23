@@ -194,10 +194,11 @@ final class AppUpdater: ObservableObject {
     }
 
     /// Opens the new app once this one is gone, so there are never two (they'd share the hook port).
+    /// macOS sometimes refuses to open an app that quit a moment ago (error -609), so it tries a few times.
     private static func relaunchAfterExit(_ app: URL) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", #"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$2""#,
+        process.arguments = ["-c", #"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; for try in 1 2 3 4 5; do /usr/bin/open "$2" && exit; sleep 1; done"#,
                              "claudenook-update", String(ProcessInfo.processInfo.processIdentifier), app.path]
         try process.run()
     }
